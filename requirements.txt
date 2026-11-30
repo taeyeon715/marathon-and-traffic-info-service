@@ -2,3 +2,4 @@ pandas
 streamlit>=1.67
 folium
 streamlit-folium
+matplotlib
