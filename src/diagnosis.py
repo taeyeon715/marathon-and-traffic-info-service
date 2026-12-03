@@ -4,7 +4,7 @@
   1. 왼쪽: 코스(기존 대회 불러오기 / 새 코스 올리기)·날짜·운영 시간 입력
   2. 오른쪽: 지도 (내 코스, 그날 열리는 다른 대회 코스, 코스 근처 정류소)
   3. 아래: 진단 결과 카드 세 개
-       ① 버스 노출: 코스 근처 정류소를 평소 지나는 버스가 얼마나 되나 (4단계)
+       ① 코스 근처 버스: 코스 근처 정류소에 평소 버스가 몇 번 서나 (과거 대회 사분위수로 4단계)
        ② 과거 실측: 그 정류소들이 과거 대회 날 실제로 얼마나 줄었나 (감소율 %)
        ③ 같은 날 대회: 같은 날 열리는 다른 대회가 몇 개인가
 """
@@ -28,7 +28,7 @@ START_RADIUS = 9          # 다른 대회 출발점에 찍는 원 크기 (축소
 # 다른 대회 코스에 차례로 쓰는 색 (흰 지도 위에서 잘 보이는 진한 색 10개. 코스가 더 많으면 처음부터 다시 쓴다)
 OTHER_COLORS = ['#d00000', '#0047ff', '#008a00', '#ff6a00', '#8e00c9',
                 '#00a3a3', '#e6007e', '#7a4a00', '#005f73', '#6b7a00']
-BAND_COUNT = 4            # 버스 노출 단계 수 (impact.band_number가 1~4를 돌려준다)
+BAND_COUNT = 4            # 버스 규모 단계 수 (사분위수로 4등분, impact.band_number가 1~4를 돌려준다)
 
 
 @st.cache_data
@@ -119,7 +119,7 @@ def show_legend(others):
     lines = []
     for other in others:
         lines.append(f"<span style='color:{other['색']}'>●━━</span> {other['이름']}")
-    st.markdown('**이 날 열리는 다른 대회 코스** (선에 마우스를 올려도 이름이 나와요)<br>' + '<br>'.join(lines),
+    st.markdown('**이 날 열리는 다른 대회 코스** (선에 마우스를 올려도 이름이 나옴)<br>' + '<br>'.join(lines),
                 unsafe_allow_html=True)
 
 
@@ -133,10 +133,10 @@ def default_hours(race):
 
 
 def show_control_note(race):
-    """불러온 대회의 교통통제 정보를 세 가지 구분으로 알려준다."""
-    label = impact.control_label(race['교통통제'], race['운영시간근거'])
+    """불러온 대회의 교통통제 정보를 네 가지 구분으로 알려준다."""
+    label = impact.control_label(race['교통통제'], race['운영시간근거'], race['교통통제검수'])
     if pd.isna(race['운영시작분']):
-        st.caption(f'교통통제: **{label}** · 운영 시간을 추정할 자료가 없어요')
+        st.caption(f'교통통제: **{label}** · 운영 시간을 추정할 자료가 없음')
         return
     hours = f"{impact.minutes_to_clock(race['운영시작분'])}~{impact.minutes_to_clock(race['운영종료분'])}"
     if label == '공식 통제 시간':
@@ -147,23 +147,36 @@ def show_control_note(race):
 
 # ── 진단 결과 카드 세 개 ───────────────────────────────────────────────
 def show_exposure_card(data, near, kind, start_hour, end_hour):
-    """① 버스 노출: 운영 시간 동안 코스 근처 정류소를 평소 지나는 버스 횟수와 그 단계(1~4)."""
+    """① 코스 근처 버스: 운영 시간 동안 코스 근처 정류소에 평소 버스가 서는 횟수와 그 단계(1~4)."""
     exposure = impact.bus_exposure(near, data['bus_base'], kind, start_hour, end_hour)
-    stage = impact.band_number(exposure)
+    routes = impact.routes_through(near, data['stop_routes'])
     results = impact.race_results(data['race_stops'])       # 실측이 있는 과거 대회들
-    same = results[results['구간'] == impact.band_label(exposure)]
-    dropped = int((same['비율'] <= impact.DROP_RATIO).sum())
+    edges = impact.band_edges(results)
+    stage = impact.band_number(exposure, edges)
+    rank = impact.rank_among(exposure, results)
+    same = results[results['단계'] == stage]
+    dropped = same[same['비율'] <= impact.DROP_RATIO]
+    controlled_ids = set(data['races'].loc[data['races']['교통통제'] == 1, '대회번호'])
+    dropped_controlled = int(dropped['대회번호'].isin(controlled_ids).sum())
 
-    st.markdown('##### ① 버스 노출')
-    st.metric('코스 근처를 지나는 평소 버스', f'{exposure:,}회', f'정류소 {len(near)}곳', delta_color='off')
-    st.progress(stage / BAND_COUNT, text=f'{BAND_COUNT}단계 중 {stage}단계 ({impact.band_label(exposure)})')
-    st.caption(f'같은 단계의 과거 대회 {len(same)}개 중 {dropped}개가 대회 날 버스가 10% 이상 줄었어요')
-    with st.expander('단계는 어떻게 정했나요'):
-        st.dataframe(impact.band_summary(results), hide_index=True, width='stretch')
-        st.caption(f'버스 실측이 있는 과거 대회 {len(results)}개를 평소 운행 규모로 나눈 표예요. '
-                   '2,000회 이상인 대회는 모두 버스가 줄었어요. 줄어들 양이 아니라 지나가는 양이라는 점에 주의하세요')
+    st.markdown('##### ① 코스 근처 버스')
+    col1, col2 = st.columns(2)
+    col1.metric('근처 정류소', f'{len(near)}곳')
+    col2.metric('지나는 노선', f'{len(routes)}개')
+    st.metric(f'평소 버스 정차 횟수 ({start_hour}~{end_hour}시)', f'{exposure:,}회')
+    st.caption('정류소마다 버스가 선 횟수를 더한 값 (버스 1대가 정류소 3곳에 서면 3회)')
+    if rank > len(results):                                # 과거 어느 대회보다도 작음
+        rank_text = f'과거 대회 {len(results)}개보다 모두 작음'
+    else:
+        rank_text = f'과거 대회 {len(results)}개 중 {rank}번째 규모'
+    st.progress(stage / BAND_COUNT, text=f'{impact.band_label(stage, edges)} · {rank_text}')
+    st.caption(f'같은 단계 과거 대회 {len(same)}개 중 {len(dropped)}개가 버스 10% 이상 감소 '
+               f'(그중 교통통제 대회 {dropped_controlled}개)')
+    with st.expander('단계 산정 기준'):
+        st.dataframe(impact.band_summary(results, controlled_ids), hide_index=True, width='stretch')
+        st.caption(f'버스 실측이 있는 과거 대회 {len(results)}개를 평소 버스 정차 횟수 순으로 4등분(사분위수)')
     with st.expander('근처를 지나는 버스 노선'):
-        st.dataframe(impact.routes_through(near, data['stop_routes']), hide_index=True, width='stretch')
+        st.dataframe(routes, hide_index=True, width='stretch')
 
 
 def show_past_card(data, near):
@@ -172,17 +185,17 @@ def show_past_card(data, near):
     past = impact.past_results(near, data['race_stops'])
     if past.empty:
         st.metric('과거 대회 날 버스', '기록 없음')
-        st.progress(0, text='이 코스 근처 정류소는 과거 대회 코스 근처였던 적이 없어요')
+        st.progress(0, text='이 코스 근처 정류소는 과거 대회 코스 근처였던 적이 없음')
         return
     percent = impact.drop_percent(past['평소'].sum(), past['대회날'].sum())
     st.metric('과거 대회 날 버스', f'{percent}% 감소', f"과거 대회 {len(past)}건 · 정류소 {int(past['겹친정류소수'].max())}곳",
               delta_color='off')
     st.progress(percent / 100, text=f'평소 {int(past["평소"].sum()):,}회 → 대회 날 {int(past["대회날"].sum()):,}회')
-    st.caption('내 코스 근처 정류소가 과거 대회 코스 근처이기도 했던 날의 실제 기록이에요. 예측이 아니에요')
-    with st.expander('어느 대회의 기록인가요'):
+    st.caption('내 코스 근처 정류소가 과거 대회 코스 근처이기도 했던 날의 실제 기록임. 예측이 아님')
+    with st.expander('기록 출처 대회'):
         table = past[['날짜', '대회명', '겹친정류소수', '평소', '대회날', '비율']]
         st.dataframe(table.round({'평소': 0, '대회날': 0}), hide_index=True, width='stretch')
-        st.caption('비율 1.0 = 평소와 같음. 겹친정류소수가 적으면 값이 크게 흔들릴 수 있어요')
+        st.caption('비율 1.0 = 평소와 같음. 겹친정류소수가 적으면 값이 크게 흔들릴 수 있음')
 
 
 def show_same_day_card(races, others, date, race_id):
@@ -192,10 +205,10 @@ def show_same_day_card(races, others, date, race_id):
     st.markdown('##### ③ 같은 날 대회')
     st.metric('같은 날 열리는 다른 대회', f'{len(today)}개', f'지도에 그린 코스 {len(others)}개', delta_color='off')
     if today.empty:
-        st.caption('이 날 열리는 다른 대회가 없어요')
+        st.caption('이 날 열리는 다른 대회가 없음')
         return
-    st.caption('색 선으로 지도에 겹쳐 그렸어요. 코스 정보가 없는 대회는 이름만 나와요')
-    with st.expander('어떤 대회인가요', expanded=True):
+    st.caption('색 선으로 지도에 겹쳐 그림. 코스 정보가 없는 대회는 이름만 나옴')
+    with st.expander('대회 목록', expanded=True):
         st.dataframe(today[['대회명', '대회장소', '처리상태']], hide_index=True, width='stretch')
 
 
@@ -208,6 +221,7 @@ def show_diagnosis():
     # 대회 날 버스 실측이 있는 대회 번호 (불러올 대회 목록에 표시하려고)
     measured = data['race_stops'][data['race_stops']['평소'].notna()]
     measured_ids = set(measured['대회번호'])
+    near_stop_ids = set(data['race_stops']['대회번호'])   # 코스 근처(100m)에 정류소가 하나라도 있는 대회
 
     st.subheader('코스 진단')
     mode = st.radio('진단할 코스', [MODE_EXISTING, MODE_NEW], horizontal=True, label_visibility='collapsed')
@@ -219,7 +233,7 @@ def show_diagnosis():
         race = None                                        # 불러온 대회 (새 코스면 None)
         method = ''
         if mode == MODE_EXISTING:
-            course, race = pick_existing_course(races, data['waypoints'], measured_ids)
+            course, race = pick_existing_course(races, data['waypoints'], measured_ids, near_stop_ids)
             if race is not None:
                 show_control_note(race)
         else:
@@ -264,10 +278,9 @@ def show_diagnosis():
         show_legend(others)
 
     if len(course) < 2:
-        st.info('대회를 불러오거나 코스 점을 2개 이상 넣으면 진단 결과가 나와요')
         return
     if date is None:
-        st.info('대회 날짜를 골라 주세요')
+        st.info('대회 날짜 선택 필요')
         return
 
     # ── 3. 진단 결과 카드 세 개 ──────────────────────────────
@@ -284,4 +297,4 @@ def show_diagnosis():
     with col3:
         with st.container(border=True):
             show_same_day_card(races, others, date, race_id)
-    st.caption(f'버스 실측 기간은 {bus_period}예요. 평소 운행은 근처에 대회가 없던 같은 요일구분({kind}) 날들의 중앙값이에요')
+    st.caption(f'버스 실측 기간은 {bus_period}. 평소 운행은 근처에 대회가 없던 같은 요일구분({kind}) 날들의 중앙값임')

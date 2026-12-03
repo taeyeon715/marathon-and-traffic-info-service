@@ -11,18 +11,18 @@ def prepare_course(course):
     """원본을 복사해 숫자 오류를 검사하고 경유지 순서대로 정렬한다."""
     points = course.copy()
     if points.empty:
-        raise ValueError('등록된 코스 좌표가 없어요')
+        raise ValueError('등록된 코스 좌표가 없음')
     for column in ['순서', '위도', '경도']:
         points[column] = pd.to_numeric(points[column], errors='coerce')
         if not points[column].map(isfinite).all():
-            raise ValueError('순서나 좌표에 빈칸·숫자 오류가 있어요. 원본 데이터를 확인해 주세요')
+            raise ValueError('순서나 좌표에 빈칸·숫자 오류가 있음. 원본 데이터 확인 필요')
     if (points['순서'] <= 0).any() or (points['순서'] % 1 != 0).any():
-        raise ValueError('경유지 순서는 양의 정수여야 해요')
+        raise ValueError('경유지 순서는 양의 정수여야 함')
     if points['순서'].duplicated().any():
-        raise ValueError('경유지 순서가 중복되어 있어요. 원본 데이터를 확인해 주세요')
+        raise ValueError('경유지 순서가 중복되어 있음. 원본 데이터 확인 필요')
     if not (points['위도'].between(-90, 90).all()
             and points['경도'].between(-180, 180).all()):
-        raise ValueError('위도·경도 범위를 벗어난 좌표가 있어요. 원본 데이터를 확인해 주세요')
+        raise ValueError('위도·경도 범위를 벗어난 좌표가 있음. 원본 데이터 확인 필요')
     return points.sort_values('순서', kind='stable').reset_index(drop=True)
 
 
@@ -71,16 +71,16 @@ def show_course_map(race, waypoints):
     """app.py가 부르는 함수. 선택한 대회·종목만 표시한다."""
     st.subheader('코스 지도')
     if race is None:
-        st.info('대회를 클릭하면 코스 지도가 나와요')
+        st.info('대회를 클릭하면 코스 지도가 나옴')
         return
     if race['처리상태'] == '대회 취소':
-        st.warning('취소된 대회라 코스 지도를 제공하지 않아요')
+        st.warning('취소된 대회라 코스 지도를 제공하지 않음')
         return
     race_id = race['대회번호']
     course = waypoints[waypoints['대회번호'] == race_id]
     if course.empty:
         # 코스 미제공(주최 측이 코스를 공개하지 않음), 미마킹(코스를 아직 수집하지 않음)
-        st.info(f"이 대회에는 등록된 코스 정보가 없어요 ({race['처리상태']})")
+        st.info(f"이 대회에는 등록된 코스 정보가 없음 ({race['처리상태']})")
         return
     distances = course['종목'].drop_duplicates().tolist()
     distance = st.selectbox('지도 종목', distances, key=f'course_distance_{race_id}')
@@ -94,5 +94,5 @@ def show_course_map(race, waypoints):
     st.caption(f"{race['대회명']} · {distance} · 경유지 {len(points)}개")
     st_folium(build_course_map(points), height=500, use_container_width=True,
               key=f'course_map_{race_id}_{distance}', returned_objects=[])
-    st.caption('초록: 출발 · 빨강: 반환 · 보라: 도착 · 회색: 경유 · 지점을 누르면 설명이 나와요')
-    st.caption('수집한 좌표를 순서대로 직선 연결한 지도예요. 실제 도로와 차이가 있을 수 있어요')
+    st.caption('초록: 출발 · 빨강: 반환 · 보라: 도착 · 회색: 경유 · 지점을 누르면 설명이 나옴')
+    st.caption('수집한 좌표를 순서대로 직선 연결한 지도임. 실제 도로와 차이가 있을 수 있음')

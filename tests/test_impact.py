@@ -97,9 +97,11 @@ class ControlLabelTests(unittest.TestCase):
     def test_three_kinds(self):
         self.assertEqual(impact.control_label(1, '공식 통제 시간'), '공식 통제 시간')
         self.assertEqual(impact.control_label(1, '추정: 출발 시각 + 공식 제한시간'), '통제 대상, 시간 미공지')
-        # 빈 값(NaN)은 '통제 없음'이 아니라 '미확인'
-        self.assertEqual(impact.control_label(float('nan'), '추정: 출발 시각 + 종목별 제한시간 추정'),
-                         '공식 통제 정보 없음(미확인)')
+        # 검수 결과가 X면 '통제 없음', 찾지 못함이면 '정보 없음'
+        self.assertEqual(impact.control_label(float('nan'), '추정: 출발 시각 + 종목별 제한시간 추정', 'X'),
+                         '교통통제 없음')
+        self.assertEqual(impact.control_label(float('nan'), '추정: 출발 시각 + 종목별 제한시간 추정', '찾지 못함'),
+                         '교통통제 정보 없음')
 
     def test_minutes_to_clock(self):
         self.assertEqual(impact.minutes_to_clock(450), '07:30')
@@ -108,19 +110,24 @@ class ControlLabelTests(unittest.TestCase):
 
 class CompareTests(unittest.TestCase):
     def test_band_number_and_drop_percent(self):
-        self.assertEqual(impact.band_number(99), 1)
-        self.assertEqual(impact.band_number(100), 2)
-        self.assertEqual(impact.band_number(1999), 3)
-        self.assertEqual(impact.band_number(2000), 4)
+        edges = [100, 500, 2000]
+        self.assertEqual(impact.band_number(99, edges), 1)
+        self.assertEqual(impact.band_number(100, edges), 2)      # 경계값과 같으면 위 단계
+        self.assertEqual(impact.band_number(1999, edges), 3)
+        self.assertEqual(impact.band_number(2000, edges), 4)
         self.assertEqual(impact.drop_percent(1000, 780), 22)      # 1 - 780/1000 = 22% 감소
         self.assertEqual(impact.drop_percent(1000, 1050), 0)      # 늘었으면 0
         self.assertEqual(impact.drop_percent(0, 0), 0)
 
-    def test_band_label_boundaries(self):
-        self.assertEqual(impact.band_label(99), '100회 미만')
-        self.assertEqual(impact.band_label(100), '100~500회')
-        self.assertEqual(impact.band_label(1381), '500~2,000회')
-        self.assertEqual(impact.band_label(2000), '2,000회 이상')
+    def test_band_label_and_edges(self):
+        edges = [100, 500, 2000]
+        self.assertEqual(impact.band_label(1, edges), '1단계 (100회 미만)')
+        self.assertEqual(impact.band_label(2, edges), '2단계 (100~500회)')
+        self.assertEqual(impact.band_label(3, edges), '3단계 (500~2,000회)')
+        self.assertEqual(impact.band_label(4, edges), '4단계 (2,000회 이상)')
+        results = pd.DataFrame({'평소': [10, 20, 30, 40, 50]})
+        self.assertEqual(impact.band_edges(results), [20, 30, 40])   # 사분위수
+        self.assertEqual(impact.rank_among(35, results), 3)          # 40, 50 다음 = 3번째
 
     def test_race_results_and_band_summary(self):
         race_stops = pd.DataFrame({
@@ -129,13 +136,14 @@ class CompareTests(unittest.TestCase):
             '정류소ID': ['A', 'B', 'C', 'D'],
             '평소': [1500, 1500, 50, None], '대회날': [900, 900, 50, None]})
         results = impact.race_results(race_stops)
-        # 큰대회: 평소 3,000 → 대회날 1,800 = 0.6배, '2,000회 이상'. 미래대회는 실측이 없어 빠진다.
+        # 큰대회: 평소 3,000 → 대회날 1,800 = 0.6배. 미래대회는 실측이 없어 빠진다.
         self.assertEqual(results['대회명'].tolist(), ['큰대회', '작은대회'])
         self.assertEqual(results['비율'].tolist(), [0.6, 1.0])
-        self.assertEqual(results['구간'].tolist(), ['2,000회 이상', '100회 미만'])
-        summary = impact.band_summary(results)
+        self.assertEqual(results['단계'].tolist(), [4, 1])
+        summary = impact.band_summary(results, controlled_ids={'1'})
         self.assertEqual(summary['과거 대회 수'].tolist(), [1, 0, 0, 1])
         self.assertEqual(summary['10% 이상 줄어든 대회'].tolist(), [0, 0, 0, 1])
+        self.assertEqual(summary['그중 교통통제 대회'].tolist(), [0, 0, 0, 1])
 
     def test_past_results_sums_only_my_stops(self):
         near = pd.DataFrame({'정류소ID': ['A', 'B']})
