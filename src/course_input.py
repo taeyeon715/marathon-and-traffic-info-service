@@ -5,32 +5,41 @@
 """
 import re
 
-import pandas as pd
 import streamlit as st
 
 
-# ── ① 기존 대회 코스 불러오기 (11/9 pandas 마스크 필터) ─────────────────────
+# ── ① 기존 대회 코스 불러오기 ───────────────────────────────────────────
 def course_from_race(waypoints, race_id, distance):
-    """waypoints 표에서 대회 하나·종목 하나를 골라 순서대로 정렬한 좌표 리스트."""
-    picked = waypoints[(waypoints['대회번호'] == race_id) & (waypoints['종목'] == distance)].copy()
-    picked = picked[picked['위도'].notna()]
-    picked['순서'] = pd.to_numeric(picked['순서'], errors='coerce')
+    """경유지 표에서 대회 하나·종목 하나를 골라 순서대로 정렬한 좌표 리스트."""
+    picked = waypoints[(waypoints['대회번호'] == race_id) & (waypoints['종목'] == distance)]
     picked = picked.sort_values('순서')
-    return list(zip(picked['위도'].astype(float), picked['경도'].astype(float)))
+    return list(zip(picked['위도'], picked['경도']))
 
 
-def pick_existing_course(races, waypoints):
-    """화면: 대회와 종목을 고르면 그 코스를 돌려준다."""
-    has_course = set(waypoints.loc[waypoints['위도'].notna(), '대회번호'])
-    choices = races[races['번호'].isin(has_course)]
-    labels = [f"{row['날짜']} {row['대회명']}" for _, row in choices.iterrows()]
-    label = st.selectbox('불러올 대회', labels)
-    race_id = choices.iloc[labels.index(label)]['번호']
+def pick_existing_course(races, waypoints, measured_ids):
+    """화면: 대회와 종목을 고르면 (코스, 고른 대회 한 줄)을 돌려준다. 아직 안 골랐으면 ([], None).
 
-    distances = waypoints.loc[(waypoints['대회번호'] == race_id) & waypoints['위도'].notna(), '종목']
-    distances = sorted(set(distances.dropna()))                # 집합으로 중복 제거
-    distance = st.selectbox('종목', distances)
-    return course_from_race(waypoints, race_id, distance)
+    measured_ids: 대회 날 버스 실측이 있는 대회 번호 집합. 목록에서 구분해 보이게 이름 끝에 표시를 붙인다.
+    """
+    # 코스 좌표가 있는 대회만 목록에 넣는다 (취소·코스 미제공·코스 미수집 대회는 빠진다)
+    choices = races[races['대회번호'].isin(set(waypoints['대회번호']))]
+    labels = []
+    for _, race in choices.iterrows():
+        if race['대회번호'] in measured_ids:
+            mark = '● 실측 있음'
+        else:
+            mark = '○ 실측 없음'
+        labels.append(f"{race['날짜']} {race['대회명']}  |  {mark}")
+    # index=None: 처음에는 아무 대회도 골라져 있지 않게 한다
+    label = st.selectbox('불러올 대회', labels, index=None, placeholder='대회를 골라 주세요')
+    st.caption('● 그 대회 날의 실제 버스 기록이 있음 · ○ 아직 기록이 없음 (다른 과거 대회 기록으로 진단)')
+    if label is None:
+        return [], None
+    race = choices.iloc[labels.index(label)]
+
+    mine = waypoints[waypoints['대회번호'] == race['대회번호']]
+    distance = st.selectbox('종목', mine['종목'].drop_duplicates().tolist())
+    return course_from_race(waypoints, race['대회번호'], distance), race
 
 
 # ── ② 지도 클릭 (9/23 리스트 append·pop + Streamlit session_state) ──────────

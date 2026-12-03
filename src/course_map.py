@@ -68,30 +68,23 @@ def build_course_map(points):
 
 
 def show_course_map(race, waypoints):
-    """기존 app.py가 부르는 함수. 선택한 대회·종목만 표시한다."""
+    """app.py가 부르는 함수. 선택한 대회·종목만 표시한다."""
     st.subheader('코스 지도')
     if race is None:
         st.info('대회를 클릭하면 코스 지도가 나와요')
         return
-    race_id = str(race['번호']).strip()
-    course = waypoints[waypoints['대회번호'].astype(str).str.strip().eq(race_id)].copy()
-    if course.empty:
-        st.info('이 대회에는 등록된 코스 정보가 없어요')
-        return
-    course['구분'] = course['구분'].fillna('').astype(str).str.strip()
-    if course['구분'].eq('대회취소').any():
+    if race['처리상태'] == '대회 취소':
         st.warning('취소된 대회라 코스 지도를 제공하지 않아요')
         return
-    course['종목'] = course['종목'].fillna('').astype(str).str.strip()
-    distances = course.loc[course['종목'].ne(''), '종목'].drop_duplicates().tolist()
-    if not distances:
-        st.info('이 대회에는 등록된 코스 정보가 없어요')
+    race_id = race['대회번호']
+    course = waypoints[waypoints['대회번호'] == race_id]
+    if course.empty:
+        # 코스 미제공(주최 측이 코스를 공개하지 않음), 미마킹(코스를 아직 수집하지 않음)
+        st.info(f"이 대회에는 등록된 코스 정보가 없어요 ({race['처리상태']})")
         return
+    distances = course['종목'].drop_duplicates().tolist()
     distance = st.selectbox('지도 종목', distances, key=f'course_distance_{race_id}')
-    selected = course[course['종목'].eq(distance)]
-    if selected['구분'].eq('코스정보없음').any():
-        st.info(f'{distance} 코스 정보가 아직 등록되지 않았어요')
-        return
+    selected = course[course['종목'] == distance]
     try:
         points = prepare_course(selected)
     except ValueError as error:

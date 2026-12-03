@@ -1,35 +1,49 @@
-"""원자료(공공데이터)를 화면에서 바로 쓸 수 있는 작은 CSV로 바꾸는 전처리 스크립트.
+"""원자료(data/raw/)를 화면에서 바로 쓸 수 있는 작은 CSV(data/processed/)로 바꾸는 전처리.
 
-한 번만 실행하면 된다. 결과는 data/ 폴더에 저장된다.
-    python preprocess/make_data.py "C:/.../마라톤_공공데이터"
+원자료가 바뀌었을 때만 다시 실행하면 된다.
+    python preprocess/make_data.py
 
 왜 미리 만드나?
-    버스 운행횟수 원자료는 zip 7개(약 95MB)라 화면을 열 때마다 읽으면 느리다.
-    그래서 '정류소별 평소 운행 횟수'만 계산해 작은 CSV(bus_base.csv)로 저장해 두고,
-    화면(app)은 그 CSV만 읽는다. (10/7 파일 수업: 계산 결과를 파일로 남기기)
+    버스 운행횟수 원자료는 zip 8개(약 110MB)라 화면을 열 때마다 읽으면 느리다.
+    그래서 '정류소별 평소 운행 횟수'만 계산해 작은 CSV로 저장해 두고, 화면은 그 CSV만 읽는다.
 
-만드는 파일
-    data/stops.csv        정류소ID, 정류소명, 위도, 경도, 자치구
-    data/stop_routes.csv  정류소ID, 노선명  (어떤 노선이 그 정류소를 지나는지)
-    data/stations.csv     역명, 호선, 위도, 경도
-    data/bus_base.csv     정류소ID, 요일구분, 05시~14시 평소 운행 횟수
-    data/races_all.csv    10~12월 대회 (출발 좌표, 출발 시각 포함)
-    data/past_summary.csv 11~12월 대회별 버스 노출·근처 정류소 수 (백분위 비교용)
+만드는 파일 (모두 data/processed/)
+    stops.csv        정류소ID, 정류소명, 위도, 경도, 자치구
+    stop_routes.csv  정류소ID, 노선명
+    stations.csv     역명, 호선, 위도, 경도
+    races.csv        10~12월 67개 대회 (처리상태, 출발 시각, 교통통제, 운영 시간)
+    bus_days.csv     주말·공휴일의 날짜 × 정류소별 05~16시 운행 횟수 (코스 1km 안 정류소만)
+    bus_base.csv     정류소 × 요일구분별 05~16시 '평소' 운행 횟수
+    road_points.csv  교통량 조사 지점 위치
+    road_days.csv    10월 날짜 × 조사 지점별 05~16시 차량 통행량
+    road_base.csv    조사 지점 × 요일구분별 05~16시 '평소' 차량 통행량
+    race_stops.csv   대회 × 코스 근처 정류소별 평소 운행과 대회 날 실제 운행 (실측·겹침 확인용)
+    bus_period.csv   버스 실측이 있는 첫 날과 마지막 날 (화면 안내문용)
+    subway_days.csv  9~10월 날짜 × 역별 승차·하차 인원
 """
 import sys
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parent.parent      # 저장소 최상위 폴더
+ROOT = Path(__file__).resolve().parent.parent        # 저장소 최상위 폴더
 sys.path.append(str(ROOT))
-import impact                                        # 화면과 같은 계산 함수를 그대로 쓴다
+from src import impact                               # 화면과 같은 계산 함수를 그대로 쓴다
 
-DATA = ROOT / 'data'
-HOURS = [f'{h:02d}시' for h in range(5, 15)]         # 05시 ~ 14시만 쓴다 (마라톤은 오전 행사)
+DATA = ROOT / 'data' / 'processed'                   # 앱이 읽는 작은 CSV를 두는 곳
+RAW = ROOT / 'data' / 'raw'                          # 원자료 (git에 올리지 않음)
 
-# 정류소 ARS 번호 앞 두 자리 → 자치구 (정류소별 노선현황 파일의 '구분' 표와 같음)
+HOURS = impact.hour_columns(impact.FIRST_HOUR, impact.LAST_HOUR + 1)   # ['05시', ..., '16시']
+
+EXCLUDE_COURSE_M = 1000   # 그날 대회 코스에서 이 거리 안의 정류소는 그날을 '평소'로 쓰지 않는다 (민감도 분석의 가장 큰 거리와 같게)
+EXCLUDE_START_M = 1500    # 코스 좌표가 없는 대회는 출발 장소에서 이 거리 안을 뺀다 (코스가 어디로 뻗는지 몰라 넉넉하게)
+
+# 마라톤 목록에는 없지만 버스가 평소와 달랐던 날·장소 (원인 미확인, 평소에서 뺀다)
+EXTRA_EVENTS = [('20261017', 37.5265, 126.9240)]     # 여의도
+
+# 정류소 ARS 번호 앞 두 자리 → 자치구
 DISTRICT_CODE = {
     '00': '한강버스', '01': '종로구', '02': '중구', '03': '용산구', '04': '성동구', '05': '광진구',
     '06': '동대문구', '07': '중랑구', '08': '성북구', '09': '강북구', '10': '도봉구', '11': '노원구',
@@ -38,22 +52,22 @@ DISTRICT_CODE = {
     '24': '송파구', '25': '강동구',
 }
 
-# 평소 기준값을 만들 후보 날짜 (버스 자료 기간 9/28~11/15 안의 주말·공휴일)
-SUNDAY_LIKE = ['20261004', '20261005', '20261011', '20261018', '20261025',
-               '20261101', '20261108', '20261115']           # 일요일 + 10/5(월, 대체공휴일)
-SATURDAY_LIKE = ['20261003', '20261009', '20261010', '20261017', '20261024',
-                 '20261031', '20261107', '20261114']         # 토요일 + 10/3·10/9 (운행 규모가 토요일과 비슷)
 
-# 마라톤 목록에는 없지만 버스가 평소와 달랐던 날·장소 (TOPIS 공지로 원인 확인 필요)
-EXTRA_EVENTS = [('20261017', 37.5265, 126.9240, '여의도, 원인 미확인')]
-
-EXCLUDE_COURSE_M = 1000   # 그날 대회 코스에서 이 거리 안의 정류소는 그날을 '평소'로 쓰지 않는다
-EXCLUDE_START_M = 1500    # 코스 좌표가 없는 대회(10월)는 출발점에서 이 거리 안을 제외한다
+def save(table, name):
+    """표를 data/processed/에 저장하고 행 수를 알려준다."""
+    table.to_csv(DATA / name, index=False, encoding='utf-8-sig')
+    print(name, len(table), '행')
 
 
-def make_stops(raw):
-    """1단계: 정류소 위치 + 자치구."""
-    df = pd.read_excel(raw / '버스/정류소위치/서울시버스정류소위치정보(20261102).xlsx', dtype=str)
+def day_type_of(day):
+    """'20261011' 같은 날짜 글자 → 요일구분."""
+    return impact.day_type(pd.to_datetime(day).date())
+
+
+# ── 1~3. 정류소, 노선, 지하철역 ─────────────────────────────────────────
+def make_stops():
+    """정류소 위치 + 자치구."""
+    df = pd.read_csv(RAW / '버스/정류소위치/서울시버스정류소위치정보(20261102).csv', dtype=str)
     df = df[df['정류소타입'] != '한강선착장']                   # 한강버스 선착장은 버스가 아니므로 제외
     stops = pd.DataFrame({
         '정류소ID': df['NODE_ID'],
@@ -62,170 +76,352 @@ def make_stops(raw):
         '경도': df['X좌표'].astype(float),
         '자치구': df['ARS_ID'].str[:2].map(DISTRICT_CODE),
     })
-    stops.to_csv(DATA / 'stops.csv', index=False, encoding='utf-8-sig')
-    print('stops.csv', len(stops), '행')
+    save(stops, 'stops.csv')
     return stops
 
 
-def make_stop_routes(raw):
-    """2단계: 정류소마다 지나는 노선 이름."""
-    df = pd.read_excel(raw / '버스/노선별정류소/서울시버스노선별정류소정보(20261102).xlsx', dtype=str)
-    table = pd.DataFrame({'정류소ID': df['NODE_ID'], '노선명': df['노선명']}).drop_duplicates()
-    table.to_csv(DATA / 'stop_routes.csv', index=False, encoding='utf-8-sig')
-    print('stop_routes.csv', len(table), '행')
+def make_stop_routes():
+    """정류소마다 지나는 노선 이름."""
+    df = pd.read_csv(RAW / '버스/노선별정류소/서울시버스노선별정류소정보(20261102).csv', dtype=str)
+    table = pd.DataFrame({'정류소ID': df['NODE_ID'], '노선명': df['노선명']})
+    table = table.drop_duplicates()
+    save(table, 'stop_routes.csv')
 
 
-def make_stations(raw):
-    """3단계: 지하철역 위치."""
-    df = pd.read_csv(raw / '지하철/지하철역_GEOM_역사마스터.csv', dtype=str, encoding='utf-8-sig')
+def make_stations():
+    """지하철역 위치."""
+    df = pd.read_csv(RAW / '지하철/지하철역_GEOM_역사마스터.csv', dtype=str, encoding='utf-8-sig')
     stations = pd.DataFrame({
         '역명': df['역한글명칭'],
         '호선': df['호선명칭'],
         '위도': df['환승역Y좌표'].astype(float),
         '경도': df['환승역X좌표'].astype(float),
     })
-    stations.to_csv(DATA / 'stations.csv', index=False, encoding='utf-8-sig')
-    print('stations.csv', len(stations), '행')
+    save(stations, 'stations.csv')
 
 
-def make_races_all():
-    """4단계: 10월 목록 + 11~12월 목록을 하나로 합치고 출발 좌표·출발 시각을 붙인다."""
-    nov = pd.read_csv(DATA / 'marathons_raw.csv', dtype={'번호': str})
-    oct_ = pd.read_csv(DATA / 'marathons_2026_10.csv', dtype={'번호': str})
-    waypoints = pd.read_csv(DATA / 'waypoints.csv', dtype={'대회번호': str})
-
-    # 11~12월은 waypoints의 '출발' 지점을 출발 좌표로 쓴다
-    starts = waypoints[waypoints['구분'] == '출발'].groupby('대회번호')[['위도', '경도']].first()
-    nov['출발위도'] = nov['번호'].map(starts['위도'])
-    nov['출발경도'] = nov['번호'].map(starts['경도'])
-    nov['출발좌표출처'] = 'waypoints.csv'
-
-    columns = ['번호', '대회명', '날짜', '대회일시', '대회종목', '대회장소', '교통통제',
-               '출발위도', '출발경도', '출발좌표출처']
-    races = pd.concat([oct_[columns], nov[columns]])             # 11/9 pandas: concat으로 위아래로 붙이기
-    races['출발시'] = races['대회일시'].apply(impact.parse_start_hour)
-    races = races.sort_values('날짜')
-    races.to_csv(DATA / 'races_all.csv', index=False, encoding='utf-8-sig')
-    print('races_all.csv', len(races), '행')
-    return races, waypoints
+# ── 4. 대회 목록 ───────────────────────────────────────────────────────
+def load_waypoints():
+    return pd.read_csv(DATA / '마라톤_10-12월_최종_경유지.csv', dtype={'대회번호': str})
 
 
-def course_of(waypoints, race_id):
-    """대회 하나의 가장 긴 종목 코스를 [(위도, 경도), ...]로 돌려준다. 없으면 빈 리스트."""
-    course = waypoints[(waypoints['대회번호'] == race_id) & waypoints['위도'].notna()]
-    if course.empty:
-        return []
-    longest = course['종목'].value_counts().index[0]               # 경유지가 가장 많은 종목
-    course = course[course['종목'] == longest].copy()
-    course['순서'] = pd.to_numeric(course['순서'], errors='coerce')
-    course = course.sort_values('순서')
-    return list(zip(course['위도'].astype(float), course['경도'].astype(float)))
+def course_of(waypoints, race_id, event):
+    """대회 하나·종목 하나의 코스를 [(위도, 경도), ...]로 돌려준다."""
+    picked = waypoints[(waypoints['대회번호'] == race_id) & (waypoints['종목'] == event)]
+    picked = picked.sort_values('순서')
+    return list(zip(picked['위도'], picked['경도']))
 
 
-def race_day_stops(stops, races, waypoints):
-    """5단계: 날짜별로 '그날 대회 영향이 있었을 수 있는 정류소' 집합을 만든다.
+def events_of(waypoints, race_id):
+    """대회 하나에 코스가 있는 종목 목록."""
+    picked = waypoints[waypoints['대회번호'] == race_id]
+    return list(picked['종목'].drop_duplicates())
 
-    결과: {'20261011': {정류소ID, ...}, ...}  (9/28 딕셔너리 + 집합)
+
+def longest_limit(race_id, events, limits):
+    """대회의 종목 중 가장 긴 제한시간(분)과 그 근거. 하나도 모르면 (None, '')."""
+    best = None
+    source = ''
+    for event in events:
+        official = limits[(limits['대회번호'] == race_id) & (limits['종목'] == event)]
+        if len(official) > 0:
+            minutes = int(official['제한시간분'].iloc[0])
+            note = '공식 제한시간'
+        else:
+            minutes = impact.limit_minutes(event)
+            note = '종목별 제한시간 추정'
+        if minutes is not None and (best is None or minutes > best):
+            best = minutes
+            source = note
+    return best, source
+
+
+def clock_to_minutes(text):
+    """'07:30' → 450"""
+    hour, minute = text.split(':')
+    return int(hour) * 60 + int(minute)
+
+
+def make_races(waypoints):
+    """대회현황(67개)에 출발 시각·교통통제·운영 시간을 붙여 races.csv를 만든다."""
+    status = pd.read_csv(DATA / '마라톤_10-12월_대회현황.csv', dtype={'대회번호': str})
+    nov = pd.read_csv(DATA / 'marathons_raw.csv', dtype={'번호': str})          # 11~12월 목록
+    oct_ = pd.read_csv(DATA / 'marathons_2026_10.csv', dtype={'번호': str})     # 10월 목록
+    limits = pd.read_csv(DATA / 'time_limits.csv', dtype={'대회번호': str})
+    controls = pd.read_csv(DATA / 'control_times.csv', dtype={'대회번호': str})
+
+    # 두 목록에서 필요한 열만 골라 위아래로 붙인다
+    info_columns = ['번호', '대회일시', '주최단체', '접수기간', '홈페이지', '기타소개']
+    info = pd.concat([oct_[info_columns], nov[info_columns]])
+    races = status.merge(info, left_on='대회번호', right_on='번호', how='left')
+
+    # 출발 장소: 10월 목록의 임시 좌표를 먼저 넣고, 코스가 있는 대회는 실제 코스의 출발점으로 바꾼다
+    races = races.merge(oct_[['번호', '출발위도', '출발경도']], on='번호', how='left')
+    races['출발좌표'] = '임시(같은 장소 대회·근처 정류소)'
+    races.loc[races['출발위도'].isna(), '출발좌표'] = '없음'
+
+    rows = []
+    for _, race in races.iterrows():
+        race_id = race['대회번호']
+        events = events_of(waypoints, race_id)
+        row = race.to_dict()
+        row['처리상태'] = race['처리상태'].split(' (')[0]          # '경유지 마킹 완료 (최종 CSV 포함)' → 앞부분만
+        row['코스종목'] = ','.join(events)
+
+        if len(events) > 0:
+            mine = waypoints[waypoints['대회번호'] == race_id]
+            start = mine[mine['구분'] == '출발'].iloc[0]
+            row['출발위도'] = start['위도']
+            row['출발경도'] = start['경도']
+            row['출발좌표'] = '코스 출발점'
+            # 교통통제: 1 = 공식 근거 있음. 빈 값은 '없음'이 아니라 '미확인'이다
+            if (mine['교통통제'] == 1).any():
+                row['교통통제'] = 1
+
+        # 운영 시간: 공식 통제 시간이 있으면 그것, 없으면 출발 시각 + 가장 긴 종목의 제한시간
+        start_minutes = impact.parse_start_minutes(race['대회일시'])
+        limit, limit_source = longest_limit(race_id, events, limits)
+        official = controls[controls['대회번호'] == race_id]
+        if len(official) > 0:
+            row['운영시작분'] = clock_to_minutes(official['통제시작'].iloc[0])
+            row['운영종료분'] = clock_to_minutes(official['통제종료'].iloc[0])
+            row['운영시간근거'] = '공식 통제 시간'
+        elif start_minutes is not None and limit is not None:
+            row['운영시작분'] = start_minutes
+            row['운영종료분'] = start_minutes + limit
+            row['운영시간근거'] = '추정: 출발 시각 + ' + limit_source
+        else:
+            row['운영시간근거'] = '추정 불가'
+        row['출발시각분'] = start_minutes
+        rows.append(row)
+
+    columns = ['대회번호', '대회명', '날짜', '대회종목', '대회장소', '처리상태', '코스종목', '교통통제',
+               '출발위도', '출발경도', '출발좌표', '출발시각분', '운영시작분', '운영종료분', '운영시간근거',
+               '대회일시', '주최단체', '접수기간', '홈페이지', '기타소개']
+    result = pd.DataFrame(rows).reindex(columns=columns)
+    result = result.sort_values(['날짜', '대회번호'])
+    save(result, 'races.csv')
+    return result
+
+
+# ── 5. 대회 날 영향 정류소 ──────────────────────────────────────────────
+def race_day_places(places, id_column, races, waypoints):
+    """날짜별로 '그날 대회 영향이 있었을 수 있는 곳(정류소·도로 지점)' 집합을 만든다.
+
+    결과: {'20261011': {ID, ...}, ...}
+    places: 위도·경도 열이 있는 표, id_column: 그 표에서 곳을 구분하는 열 이름
+    코스가 있는 대회는 모든 종목의 코스 1km 안, 코스가 없는 대회는 출발 장소 1.5km 안.
     """
     affected = {}
     for _, race in races.iterrows():
+        if race['처리상태'] == '대회 취소':
+            continue
         day = race['날짜'].replace('-', '')
-        course = course_of(waypoints, race['번호'])
-        if len(course) >= 2:
-            d = impact.distance_to_course_m(stops['위도'], stops['경도'], course)
-            ids = set(stops.loc[d <= EXCLUDE_COURSE_M, '정류소ID'])
-        elif pd.notna(race['출발위도']):
-            d = impact.point_distance_m(race['출발위도'], race['출발경도'], stops['위도'], stops['경도'])
-            ids = set(stops.loc[d <= EXCLUDE_START_M, '정류소ID'])
-        else:
-            ids = set()                                            # 좌표가 없는 대회는 제외 못 함
+        ids = set()
+        events = events_of(waypoints, race['대회번호'])
+        for event in events:
+            course = course_of(waypoints, race['대회번호'], event)
+            d = impact.distance_to_course_m(places['위도'], places['경도'], course)
+            ids = ids | set(places.loc[d <= EXCLUDE_COURSE_M, id_column])
+        if len(events) == 0 and pd.notna(race['출발위도']):
+            d = impact.point_distance_m(race['출발위도'], race['출발경도'], places['위도'], places['경도'])
+            ids = set(places.loc[d <= EXCLUDE_START_M, id_column])
         affected[day] = affected.get(day, set()) | ids
-    for day, lat, lon, note in EXTRA_EVENTS:
-        d = impact.point_distance_m(lat, lon, stops['위도'], stops['경도'])
-        affected[day] = affected.get(day, set()) | set(stops.loc[d <= EXCLUDE_START_M, '정류소ID'])
+    for day, lat, lon in EXTRA_EVENTS:
+        d = impact.point_distance_m(lat, lon, places['위도'], places['경도'])
+        affected[day] = affected.get(day, set()) | set(places.loc[d <= EXCLUDE_START_M, id_column])
     return affected
 
 
-def read_bus_days(raw, days):
-    """버스 zip 7개에서 필요한 날짜만 읽어 '정류소×날짜'별 시간대 운행 합을 만든다."""
-    wanted_cols = ['기준_날짜', '정류장_ID'] + [f'버스운행횟수_{h}' for h in HOURS]
+# ── 6. 버스 ───────────────────────────────────────────────────────────
+def read_bus_days():
+    """버스 zip을 모두 읽어 '날짜 × 정류소'별 05~16시 운행 횟수 표를 만든다."""
+    raw_hours = []
+    for h in HOURS:
+        raw_hours.append('버스운행횟수_' + h)
     parts = []
-    for zip_path in sorted((raw / '버스/시간대별_운행횟수').glob('*.zip')):
+    for zip_path in sorted((RAW / '버스/시간대별_운행횟수').glob('*.zip')):
         with zipfile.ZipFile(zip_path) as zf:
             name = zf.namelist()[0]
-            try:
-                df = pd.read_csv(zf.open(name), dtype=str, usecols=wanted_cols, encoding='utf-8-sig')
-            except UnicodeDecodeError:                            # 파일마다 인코딩이 달라서 (10/7 예외 처리)
-                df = pd.read_csv(zf.open(name), dtype=str, usecols=wanted_cols, encoding='cp949')
-        df = df[df['기준_날짜'].isin(days)]
-        for h in HOURS:
-            df[h] = pd.to_numeric(df[f'버스운행횟수_{h}'], errors='coerce').fillna(0)
+            df = pd.read_csv(zf.open(name), dtype=str, encoding='cp949',
+                             usecols=['기준_날짜', '정류장_ID'] + raw_hours)
+        for column in raw_hours:
+            df[column] = pd.to_numeric(df[column], errors='coerce').fillna(0)   # 빈칸 = 운행 없음
         # 같은 정류소를 지나는 여러 노선의 운행 횟수를 정류소 단위로 더한다
-        parts.append(df.groupby(['기준_날짜', '정류장_ID'])[HOURS].sum().reset_index())
+        parts.append(df.groupby(['기준_날짜', '정류장_ID'])[raw_hours].sum().reset_index())
         print(' ', zip_path.name, '읽음')
     bus = pd.concat(parts)
     bus.columns = ['날짜', '정류소ID'] + HOURS
+    # 실측이 며칠부터 며칠까지 있는지 적어 둔다. 새 zip을 넣고 다시 돌리면 화면 안내문도 따라 바뀐다
+    period = pd.DataFrame({'시작': [bus['날짜'].min()], '끝': [bus['날짜'].max()]})
+    save(period, 'bus_period.csv')
     return bus
 
 
-def make_bus_base(raw, stops, races, waypoints):
-    """6단계: 정류소별 '평소' 운행 횟수 = 근처에 대회가 없던 날들의 중앙값."""
-    affected = race_day_stops(stops, races, waypoints)
-    bus = read_bus_days(raw, SUNDAY_LIKE + SATURDAY_LIKE)
-    bus = bus[bus['정류소ID'].isin(set(stops['정류소ID']))]       # 서울 시내버스 정류소만 남긴다
+def make_bus_base(bus, stops, affected):
+    """정류소별 '평소' 운행 횟수 = 근처에 대회가 없던 날들의 중앙값.
+
+    요일구분을 셋으로 나누는 이유: 버스는 평일·토요일·일요일(공휴일) 시간표가 다르다.
+    67개 대회가 모두 토·일 또는 공휴일(10/5 대체공휴일, 10/9 한글날)에 열렸으므로
+    대회 날과 비교할 '평소'는 대회가 없던 주말·공휴일이다. 평일은 대회가 없어 뺄 날이 없다.
+    """
+    bus = bus[bus['정류소ID'].isin(set(stops['정류소ID']))].copy()   # 서울 시내버스 정류소만
+
+    kinds = {}                                                       # 날짜 → 요일구분
+    for day in bus['날짜'].drop_duplicates():
+        kinds[day] = day_type_of(day)
+    bus['요일구분'] = bus['날짜'].map(kinds)
 
     # 이 정류소가 그날 대회 영향권이었는지 표시하고, 영향권인 날은 뺀다
-    bus['대회영향'] = [stop in affected.get(day, set()) for day, stop in zip(bus['날짜'], bus['정류소ID'])]
-    clean = bus[~bus['대회영향']].copy()
-    clean['요일구분'] = '토요일'
-    clean.loc[clean['날짜'].isin(SUNDAY_LIKE), '요일구분'] = '일요일·공휴일'
+    marks = []
+    for day, stop in zip(bus['날짜'], bus['정류소ID']):
+        marks.append(stop in affected.get(day, set()))
+    bus['대회영향'] = marks
+    clean = bus[~bus['대회영향']]
 
     # 중앙값: 평균보다 이상한 날 하나에 덜 흔들린다
-    base = clean.groupby(['정류소ID', '요일구분'])[HOURS].median().round(1).reset_index()
-    # 몇 개 날짜로 평소 값을 만들었는지도 남긴다 (같은 묶음 순서라 그대로 붙일 수 있다)
-    base['기준일수'] = clean.groupby(['정류소ID', '요일구분'])['날짜'].count().values
-    base.to_csv(DATA / 'bus_base.csv', index=False, encoding='utf-8-sig')
-    print('bus_base.csv', len(base), '행 (정류소×요일구분)')
-    return base
+    groups = clean.groupby(['정류소ID', '요일구분'])
+    base = groups[HOURS].median().round(1)
+    base['기준일수'] = groups['날짜'].count()          # 며칠로 평소 값을 만들었는지 (적으면 덜 믿을 만함)
+    base = base.reset_index()
+    save(base, 'bus_base.csv')
+    return bus
 
 
-def make_past_summary(stops, races, waypoints, base):
-    """7단계: 11~12월 대회마다 같은 계산을 해 두고, 새 코스와 비교(백분위)할 때 쓴다."""
-    stations = pd.read_csv(DATA / 'stations.csv')
-    stop_routes = pd.read_csv(DATA / 'stop_routes.csv', dtype=str)
+def make_bus_days(bus, stops, races, waypoints):
+    """주말·공휴일의 날짜별 운행 횟수를 코스 1km 안 정류소만 남겨 저장한다 (과거 대회 분석용).
+
+    대회 날만 남기지 않는다. 대회가 없던 주말이 비교 기준이라 필요하다.
+    데이터 양은 '코스 근처 정류소'와 '05~16시'만 남기는 방식으로 줄인다.
+    """
+    near_ids = set()
+    for _, race in races.iterrows():
+        for event in events_of(waypoints, race['대회번호']):
+            course = course_of(waypoints, race['대회번호'], event)
+            d = impact.distance_to_course_m(stops['위도'], stops['경도'], course)
+            near_ids = near_ids | set(stops.loc[d <= EXCLUDE_COURSE_M, '정류소ID'])
+    days = bus[(bus['요일구분'] != '평일') & bus['정류소ID'].isin(near_ids)]
+    save(days[['날짜', '요일구분', '정류소ID', '대회영향'] + HOURS], 'bus_days.csv')
+
+
+# ── 7. 도로 교통량 ─────────────────────────────────────────────────────
+def make_road(races, waypoints):
+    """교통량 조사 지점 위치, 10월 날짜별 통행량(유입+유출 합), 지점별 평소 통행량. (민감도 분석용)"""
+    points = pd.read_csv(RAW / '도로/교통량_수집지점(2026-10).csv')
+    points['지점번호'] = points['지점번호'].ffill()               # 유출 행은 지점번호가 비어 있어 윗줄 값으로 채운다
+    points = points.drop_duplicates('지점번호')
+    points = points[['지점번호', '지점명칭', '위도', '경도']]
+    save(points, 'road_points.csv')
+
+    volume = pd.read_csv(RAW / '도로/교통량_시간대별(2026-10).csv')
+    names = {}
+    for h in range(impact.FIRST_HOUR, impact.LAST_HOUR + 1):      # '5시' → '05시' (버스 표와 열 이름 맞추기)
+        names[f'{h}시'] = f'{h:02d}시'
+    volume = volume.rename(columns=names)
+    volume['날짜'] = volume['일자'].astype(str)
+    days = volume.groupby(['날짜', '지점번호'])[HOURS].sum().reset_index()
+    kinds = []
+    for day in days['날짜']:
+        kinds.append(day_type_of(day))
+    days['요일구분'] = kinds
+    save(days[['날짜', '요일구분', '지점번호'] + HOURS], 'road_days.csv')
+
+    # 평소 통행량: 버스와 같은 규칙 (근처에 대회가 있던 날은 빼고 중앙값)
+    affected = race_day_places(points, '지점번호', races, waypoints)
+    keep = []
+    for day, point in zip(days['날짜'], days['지점번호']):
+        keep.append(point not in affected.get(day, set()))
+    clean = days[keep]
+    base = clean.groupby(['지점번호', '요일구분'])[HOURS].median().round().reset_index()
+    save(base, 'road_base.csv')
+
+
+# ── 8. 지하철 승하차 ───────────────────────────────────────────────────
+def make_subway_days():
+    """9~10월 날짜 × 역별 승차·하차 인원. 호선이 여러 개인 역은 합친다."""
+    parts = []
+    for month in ['202609', '202610']:
+        path = RAW / f'지하철_승하차/CARD_SUBWAY_MONTH_{month}.csv'
+        parts.append(pd.read_csv(path, dtype=str, encoding='utf-8-sig', index_col=False))
+    df = pd.concat(parts)
+    df['역명'] = df['역명'].str.split('(').str[0]                  # '삼각지(전쟁기념관)' → '삼각지' (역 위치 표와 이름 맞추기)
+    df['승차'] = df['승차총승객수'].astype(int)
+    df['하차'] = df['하차총승객수'].astype(int)
+    days = df.groupby(['사용일자', '역명'])[['승차', '하차']].sum().reset_index()
+    days = days.rename(columns={'사용일자': '날짜'})
+    kinds = []
+    for day in days['날짜']:
+        kinds.append(day_type_of(day))
+    days['요일구분'] = kinds
+    save(days[['날짜', '요일구분', '역명', '승차', '하차']], 'subway_days.csv')
+
+
+# ── 9. 대회별 근처 정류소와 요약 ────────────────────────────────────────
+def distance_to_race(places, waypoints, race_id):
+    """표의 각 곳에서 그 대회의 모든 종목 코스까지 가장 가까운 거리(m)."""
+    best = None
+    for event in events_of(waypoints, race_id):
+        course = course_of(waypoints, race_id, event)
+        d = impact.distance_to_course_m(places['위도'], places['경도'], course)
+        if best is None:
+            best = d
+        else:
+            best = np.minimum(best, d)               # 종목마다 잰 거리 중 더 가까운 값
+    return best
+
+
+def sum_by_stop(table, columns):
+    """정류소마다 고른 시간대 열을 더해 {정류소ID: 합} 딕셔너리로 만든다."""
+    totals = table[columns].sum(axis=1)              # 행마다 시간대 열을 가로로 더한다
+    return dict(zip(table['정류소ID'], totals))
+
+
+def make_race_stops(stops, races, waypoints, bus):
+    """대회마다 코스 근처(100m) 정류소를 적고, 버스 실측이 있는 날이면 평소·대회 날 운행도 적는다.
+
+    화면에서 두 가지에 쓴다.
+      실측: 내 코스 근처 정류소가 과거 대회 날 실제로 얼마나 줄었나
+      겹침: 내 코스 근처 정류소가 같은 날 다른 대회 코스 근처이기도 한가
+    """
+    base = pd.read_csv(DATA / 'bus_base.csv', dtype={'정류소ID': str})
+    last_day = bus['날짜'].max()                      # 버스 실측이 있는 마지막 날
     rows = []
     for _, race in races.iterrows():
-        course = course_of(waypoints, race['번호'])
-        if len(course) < 2:
+        if len(events_of(waypoints, race['대회번호'])) == 0:
             continue
-        date = pd.to_datetime(race['날짜']).date()
-        kind = impact.day_type(date)
-        if kind == '평일':
-            kind = '토요일'
-        start = int(race['출발시'])
-        near = impact.nearby_stops(stops, course)
-        near_stations = impact.nearby_stations(stations, course[0][0], course[0][1])
-        rows.append({
-            '번호': race['번호'], '대회명': race['대회명'], '날짜': race['날짜'],
-            '교통통제': race['교통통제'],
-            '코스길이km': impact.course_length_km(course),
-            '근처정류소수': len(near),
-            '노선수': len(impact.routes_through(near, stop_routes)),
-            '버스노출': impact.bus_exposure(near, base, kind, start, start + 3),
-            '800m역수': len(set(near_stations['역명'])),
-            '자치구수': len(impact.district_count(near)),
-        })
-    summary = pd.DataFrame(rows)
-    summary.to_csv(DATA / 'past_summary.csv', index=False, encoding='utf-8-sig')
-    print('past_summary.csv', len(summary), '행')
+        distance = distance_to_race(stops, waypoints, race['대회번호'])
+        near_ids = list(stops.loc[distance <= impact.BUFFER_M, '정류소ID'])
+        day = race['날짜'].replace('-', '')
+        usual = {}
+        today = {}
+        has_data = pd.notna(race['운영시작분']) and day <= last_day
+        if has_data:
+            start_hour, end_hour = impact.operating_hours(int(race['운영시작분']), int(race['운영종료분']))
+            columns = impact.hour_columns(start_hour, end_hour)
+            kind = day_type_of(day)
+            usual = sum_by_stop(base[(base['요일구분'] == kind) & base['정류소ID'].isin(near_ids)], columns)
+            today = sum_by_stop(bus[(bus['날짜'] == day) & bus['정류소ID'].isin(near_ids)], columns)
+        for stop in near_ids:
+            row = {'대회번호': race['대회번호'], '대회명': race['대회명'], '날짜': race['날짜'], '정류소ID': stop}
+            if has_data and stop in usual:
+                row['평소'] = usual[stop]
+                row['대회날'] = today.get(stop, 0)    # 그날 기록이 없으면 한 대도 안 지나간 것
+            rows.append(row)
+    table = pd.DataFrame(rows).reindex(columns=['대회번호', '대회명', '날짜', '정류소ID', '평소', '대회날'])
+    save(table, 'race_stops.csv')
 
 
 if __name__ == '__main__':
-    raw = Path(sys.argv[1])            # 마라톤_공공데이터 폴더 경로
-    stops = make_stops(raw)
-    make_stop_routes(raw)
-    make_stations(raw)
-    races, waypoints = make_races_all()
-    base = make_bus_base(raw, stops, races, waypoints)
-    make_past_summary(stops, races, waypoints, base)
+    stops = make_stops()
+    make_stop_routes()
+    make_stations()
+    waypoints = load_waypoints()
+    races = make_races(waypoints)
+    affected = race_day_places(stops, '정류소ID', races, waypoints)
+    bus = read_bus_days()
+    bus = make_bus_base(bus, stops, affected)
+    make_bus_days(bus, stops, races, waypoints)
+    make_road(races, waypoints)
+    make_subway_days()
+    make_race_stops(stops, races, waypoints, bus)
     print('끝')

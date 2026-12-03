@@ -4,3 +4,7 @@ __pycache__/
 .env
 .venv/
 *.patch
+
+# 원자료와 보관 폴더는 올리지 않는다
+data/raw/
+_미사용_보관/

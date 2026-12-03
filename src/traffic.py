@@ -59,7 +59,7 @@ TRAFFIC_INFO = { '41865': [  # 11/21 2026 아식스 서울신문 고프리런
 
 @st.cache_data
 def load_waypoints():
-    return pd.read_csv('data/waypoints.csv', dtype={'대회번호': str})
+    return pd.read_csv('data/processed/마라톤_10-12월_최종_경유지.csv', dtype={'대회번호': str})
 
 
 def has_text(value):
@@ -67,7 +67,7 @@ def has_text(value):
 
 
 def show_control_info(race):
-    items = TRAFFIC_INFO.get(race['번호'])
+    items = TRAFFIC_INFO.get(race['대회번호'])
     if not items:
         st.caption('통제 구간·시간은 서울시 공지가 확인되는 대로 추가돼요')
         return
@@ -86,8 +86,8 @@ def show_control_info(race):
 
 def show_course_summary(race):
     waypoints = load_waypoints()
-    course = waypoints[(waypoints['대회번호'] == race['번호'])
-                       & waypoints['구분'].isin(['출발', '반환', '도착'])
+    course = waypoints[(waypoints['대회번호'] == race['대회번호'])
+                       & waypoints['구분'].str.startswith(('출발', '반환', '도착'))
                        & waypoints['종목'].notna()]
     if course.empty:
         return
@@ -111,14 +111,13 @@ def show_traffic(race):
         st.error('취소된 대회예요')
         return
 
-    # TODO(하진): 통제 구간·시간 안내 (서울시 공지, TOPIS 참고)
+    # 교통통제 1 = 공식 근거가 있는 통제 대상. 빈 값은 '통제 없음'이 아니라 '미확인'이다.
     if race['교통통제'] == 1:
-        st.warning('교통통제 있음')
+        st.warning('교통통제 대상 (공식 근거 있음)')
         show_control_info(race)
         show_course_summary(race)
-
     else:
-        st.success('교통통제 없음')
-        st.caption('작은 규모의 통제는 있을 수 있으니 대회 홈페이지의 안내도 확인해 주세요')
+        st.info('교통통제 미확인')
+        st.caption('공식 통제 근거를 찾지 못한 대회예요. 통제가 없다는 뜻은 아니니 대회 홈페이지의 안내를 확인해 주세요')
 
     st.link_button('TOPIS에서 실시간 교통정보 보기', TOPIS_URL)

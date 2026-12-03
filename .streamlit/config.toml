@@ -1,0 +1,4 @@
+# 화면 설정: 다크모드 없이 항상 흰 바탕, 글자는 기본(16px)보다 2px 크게
+[theme]
+base = "light"
+baseFontSize = 18

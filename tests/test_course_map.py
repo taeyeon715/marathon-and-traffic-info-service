@@ -6,7 +6,7 @@ from unittest.mock import patch
 import folium
 import pandas as pd
 
-from course_map import build_course_map, point_description, prepare_course, show_course_map
+from src.course_map import build_course_map, point_description, prepare_course, show_course_map
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 class CourseMapTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.waypoints = pd.read_csv(ROOT / 'data/waypoints.csv', dtype={'대회번호': str})
-        cls.races = pd.read_csv(ROOT / 'data/marathons_raw.csv', dtype={'번호': str})
+        cls.waypoints = pd.read_csv(ROOT / 'data/processed/마라톤_10-12월_최종_경유지.csv', dtype={'대회번호': str})
+        cls.races = pd.read_csv(ROOT / 'data/processed/races.csv', dtype={'대회번호': str})
 
     def peace(self, distance='10km'):
         return self.waypoints[
@@ -28,8 +28,8 @@ class CourseMapTests(unittest.TestCase):
         original['순서'] = original['순서'].astype(int).astype(str)
         before = original.copy(deep=True)
         prepared = prepare_course(original)
-        self.assertEqual(prepared['순서'].tolist(), list(range(1, 34)))
-        self.assertEqual(len(prepared), 33)
+        self.assertEqual(prepared['순서'].tolist(), list(range(1, len(original) + 1)))
+        self.assertEqual(len(prepared), len(original))
         pd.testing.assert_frame_equal(original, before)
         self.assertEqual(prepared[['위도', '경도']].values.tolist(),
                          self.peace().sort_values('순서')[['위도', '경도']].values.tolist())
@@ -58,7 +58,7 @@ class CourseMapTests(unittest.TestCase):
         expected = points[['위도', '경도']].values.tolist()
         self.assertEqual(lines[0].locations, expected)
         self.assertEqual([marker.location for marker in markers], expected)
-        self.assertEqual(len(markers), 33)
+        self.assertEqual(len(markers), len(points))
         self.assertIn('#16803d', [marker.options['fillColor'] for marker in markers])
         self.assertIn('#9333ea', [marker.options['fillColor'] for marker in markers])
 
@@ -80,7 +80,7 @@ class CourseMapTests(unittest.TestCase):
         self.assertIn('&lt;script&gt;', description)
 
     def test_all_registered_real_courses_can_build(self):
-        valid = self.waypoints[~self.waypoints['구분'].isin(['대회취소', '코스정보없음'])]
+        valid = self.waypoints
         count = 0
         for (race_id, distance), course in valid.groupby(['대회번호', '종목']):
             with self.subTest(race_id=race_id, distance=distance):
@@ -92,8 +92,8 @@ class CourseMapTests(unittest.TestCase):
     def test_selected_distance_and_race_get_distinct_component_keys(self):
         rendered = []
         for race_id, distance in [('41766', '10km'), ('41766', '5km'), ('41259', '10km')]:
-            race = self.races[self.races['번호'].eq(race_id)].iloc[0]
-            with patch('course_map.st') as ui, patch('course_map.st_folium') as component:
+            race = self.races[self.races['대회번호'].eq(race_id)].iloc[0]
+            with patch('src.course_map.st') as ui, patch('src.course_map.st_folium') as component:
                 ui.selectbox.return_value = distance
                 show_course_map(race, self.waypoints)
                 component.assert_called_once()
@@ -112,16 +112,16 @@ class CourseMapTests(unittest.TestCase):
 
     def test_empty_cancelled_unavailable_and_invalid_courses_show_no_map(self):
         cases = [(None, self.waypoints),
-                 (pd.Series({'번호': 'missing'}), self.waypoints),
-                 (pd.Series({'번호': '41801'}), self.waypoints),
-                 (pd.Series({'번호': '41522'}), self.waypoints),
-                 (pd.Series({'번호': '41914'}), self.waypoints)]
+                 (pd.Series({'대회번호': 'missing', '처리상태': '미마킹'}), self.waypoints),
+                 (pd.Series({'대회번호': '41801', '처리상태': '대회 취소'}), self.waypoints),
+                 (pd.Series({'대회번호': '41522', '처리상태': '미마킹'}), self.waypoints),
+                 (pd.Series({'대회번호': '41680', '처리상태': '코스 미제공'}), self.waypoints)]
         broken = self.peace()
         broken.iloc[10, broken.columns.get_loc('위도')] = float('nan')
-        cases.append((pd.Series({'번호': '41766'}), broken))
+        cases.append((pd.Series({'대회번호': '41766', '처리상태': '경유지 마킹 완료', '대회명': '평화런'}), broken))
         for race, waypoints in cases:
-            with self.subTest(race=race), patch('course_map.st') as ui, patch('course_map.st_folium') as component:
-                ui.selectbox.return_value = '8km' if race is not None and race['번호'] == '41914' else '10km'
+            with self.subTest(race=race), patch('src.course_map.st') as ui, patch('src.course_map.st_folium') as component:
+                ui.selectbox.return_value = '10km'
                 show_course_map(race, waypoints)
                 component.assert_not_called()
                 self.assertTrue(ui.info.called or ui.warning.called)
