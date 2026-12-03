@@ -16,23 +16,26 @@ def course_from_race(waypoints, race_id, distance):
     return list(zip(picked['위도'], picked['경도']))
 
 
-def pick_existing_course(races, waypoints, measured_ids):
+def pick_existing_course(races, waypoints, measured_ids, near_stop_ids):
     """화면: 대회와 종목을 고르면 (코스, 고른 대회 한 줄)을 돌려준다. 아직 안 골랐으면 ([], None).
 
-    measured_ids: 대회 날 버스 실측이 있는 대회 번호 집합. 목록에서 구분해 보이게 이름 끝에 표시를 붙인다.
+    measured_ids: 대회 날 버스 실측이 있는 대회 번호 집합. 실측이 없는 대회만 이름 끝에 표시를 붙인다.
+    near_stop_ids: 코스 근처에 정류소가 하나라도 있는 대회 번호 집합. 없으면 '근처 정류소 없음'으로 표시한다.
     """
     # 코스 좌표가 있는 대회만 목록에 넣는다 (취소·코스 미제공·코스 미수집 대회는 빠진다)
     choices = races[races['대회번호'].isin(set(waypoints['대회번호']))]
     labels = []
     for _, race in choices.iterrows():
-        if race['대회번호'] in measured_ids:
-            mark = '● 실측 있음'
-        else:
-            mark = '○ 실측 없음'
-        labels.append(f"{race['날짜']} {race['대회명']}  |  {mark}")
+        label = f"{race['날짜']} {race['대회명']}"
+        if race['대회번호'] not in near_stop_ids:
+            label = label + '  [근처 정류소 없음]'
+        elif race['대회번호'] not in measured_ids and race['운영시간근거'] == '추정 불가':
+            label = label + '  [제한시간 정보 없음]'   # 버스 기록은 있어도 비교할 시간대를 못 정함
+        elif race['대회번호'] not in measured_ids:
+            label = label + '  [버스 기록 X]'
+        labels.append(label)
     # index=None: 처음에는 아무 대회도 골라져 있지 않게 한다
-    label = st.selectbox('불러올 대회', labels, index=None, placeholder='대회를 골라 주세요')
-    st.caption('● 그 대회 날의 실제 버스 기록이 있음 · ○ 아직 기록이 없음 (다른 과거 대회 기록으로 진단)')
+    label = st.selectbox('불러올 대회', labels, index=None, placeholder='대회 선택')
     if label is None:
         return [], None
     race = choices.iloc[labels.index(label)]
@@ -76,7 +79,7 @@ def click_buttons():
     if col2.button('처음부터 다시'):
         st.session_state.click_course = []
         st.rerun()
-    st.caption(f'찍은 점 {len(st.session_state.click_course)}개 · 오른쪽 지도에서 코스 순서대로 클릭하세요')
+    st.caption(f'찍은 점 {len(st.session_state.click_course)}개 · 오른쪽 지도에서 코스 순서대로 클릭')
 
 
 # ── ③ GPX 파일 (10/7 파일 + 11/2 텍스트 처리 split, re.findall) ───────────────
@@ -99,5 +102,5 @@ def upload_gpx():
     text = file.read().decode('utf-8', errors='ignore')
     points = read_gpx(text)
     if not points:
-        st.warning('GPX에서 trkpt 좌표를 찾지 못했어요')
+        st.warning('GPX에서 trkpt 좌표를 찾지 못함')
     return points
