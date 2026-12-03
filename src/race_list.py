@@ -1,16 +1,19 @@
 # 담당: 예린 - 대회 목록
 import re
-from datetime import date, timedelta
+from datetime import date
 
 import streamlit as st
 
 WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']
 
-# 코스 유형: 교통통제 공식 근거가 있으면 '도심 도로', 아니면 장소·대회명의 단어로 판단
+# 코스 유형: 교통통제 대상이면 '도심 도로', 아니면 장소·대회명의 단어로 판단
 TRAIL_WORDS = ['트레일', 'TRAL', '청계산', '수서역', '일자산']
 RIVER_WORDS = ['한강', '뚝섬', '신정교', '영롱이', '안양천', '중랑천', '우이천', '물빛무대']
 PARK_WORDS = ['공원', '평화광장', '평화의 광장', '평화의광장', '유수지', '축구장', '가든파이브']
 COURSE_TYPES = ['도심 도로', '공원', '한강·하천', '산(트레일런)', '기타']
+
+# 교통통제 검수 결과 → 세부 정보에 쓸 글자
+CONTROL_TEXT = {'O': '통제 대상', 'X': '통제 없음', '찾지 못함': '찾지 못함 (통제가 없다는 뜻은 아님)', '해당 없음': '해당 없음 (대회 취소)'}
 
 # 대회현황 CSV의 처리상태 → 대회명 뒤에 붙일 표시 (코스가 있는 대회는 표시 없음)
 STATUS_LABELS = {'대회 취소': '취소', '코스 미제공': '코스 미제공', '미마킹': '코스 미수집'}
@@ -83,11 +86,11 @@ def show_summary(found):
     """기간 요약 숫자 2칸: 대회 수, 교통통제 대상 대회 수."""
     col1, col2 = st.columns(2)
     col1.metric('대회 수', f'{len(found)}개')
-    col2.metric('교통통제 대상 (공식 근거 있음)', f'{(found["교통통제"] == 1).sum()}개')
+    col2.metric('교통통제 대상', f'{(found["교통통제"] == 1).sum()}개')
 
 
 def show_race_detail(race):
-    """표에서 누른 대회의 세부 정보를 표 아래 상자에 보여준다."""
+    """표에서 누른 대회의 세부 정보를 표·지도 아래 상자에 길게 보여준다."""
     with st.container(border=True):
         st.markdown(f"#### {name_with_status(race)}")
 
@@ -101,10 +104,7 @@ def show_race_detail(race):
         if homepage != '-':
             homepage = f'[바로가기]({homepage})'
 
-        if race['교통통제'] == 1:
-            control = '통제 대상 (공식 근거 있음)'
-        else:
-            control = '미확인 (공식 근거를 찾지 못함. 통제가 없다는 뜻은 아님)'
+        control = CONTROL_TEXT.get(race['교통통제검수'], '찾지 못함')
 
         st.markdown(f"""
 - **날짜** : {when}
@@ -129,32 +129,14 @@ def show_race_list(races):
 
     st.subheader('대회 목록')
 
-    # 1. 검색 조건 (표 바로 위에 두 줄로)
-    first = date.fromisoformat(races['날짜'].min())  # 데이터의 첫 대회 날짜 (10월)
-    last = date.fromisoformat(races['날짜'].max())   # 데이터의 마지막 대회 날짜 (12월)
-
-    col1, col2, col3 = st.columns([1, 1, 2])  # 첫째 줄: 시작일 / 종료일 / 대회명 검색
-    start = col1.date_input('시작일', value=first, format='YYYY-MM-DD')
-    end = col2.date_input('종료일', value=last, format='YYYY-MM-DD')
-    keyword = col3.text_input('대회명 검색', placeholder='예: 평화')
-
-    col1, col2, col3 = st.columns([1, 1, 2])  # 둘째 줄: 종목 / 코스 유형 / 체크박스 2개
-    event = col1.selectbox('종목', ['전체', '풀', '하프', '10km', '5km'])
-    course = col2.selectbox('코스 유형', ['전체'] + COURSE_TYPES)
-    unknown_only = col3.checkbox('교통통제 미확인 대회만')
-    signup_only = col3.checkbox('접수중인 대회만')
-
-    if end < start:  # 종료일을 시작일보다 앞으로 고른 경우
-        st.warning('종료일이 시작일보다 빨라요. 날짜를 다시 골라 주세요')
-        return None
-
-    if end - start > timedelta(days=365):  # 기간은 최대 1년
-        end = start + timedelta(days=365)
-        st.warning(f'기간은 최대 1년이라 {end}까지만 보여줘요')
+    # 1. 필터: 대회명 검색 + 체크박스 2개 (기간은 데이터 전체)
+    keyword = st.text_input('대회명 검색', placeholder='예: 평화')
+    col1, col2 = st.columns(2)
+    control_only = col1.checkbox('교통통제 대회만')
+    signup_only = col2.checkbox('접수중인 대회만')
 
     # 2. 조건에 맞는 대회만 남기기
-    # 날짜가 'YYYY-MM-DD' 글자라서 글자끼리 크기 비교하면 날짜 비교와 같음
-    found = races[(races['날짜'] >= str(start)) & (races['날짜'] <= str(end))].copy()
+    found = races.copy()
 
     signups = []
     types = []
@@ -169,17 +151,8 @@ def show_race_list(races):
         name = found['대회명'].str.replace(' ', '').str.lower()
         found = found[name.str.contains(keyword.replace(' ', '').lower(), regex=False)]
 
-    if event != '전체':
-        keep = []
-        for events in found['대회종목']:
-            keep.append(has_event(events, event))
-        found = found[keep]
-
-    if course != '전체':
-        found = found[found['코스유형'] == course]
-
-    if unknown_only:
-        found = found[found['교통통제'] != 1]
+    if control_only:
+        found = found[found['교통통제'] == 1]  # 교통통제 대상만
 
     if signup_only:
         found = found[found['접수'] == '접수중']
@@ -189,12 +162,9 @@ def show_race_list(races):
     # 3. 기간 요약 숫자
     show_summary(found)
 
-    st.caption(f'{start} ~ {end} · 대회를 누르면 아래에 세부 정보가 나와요 · 표 머리를 누르면 정렬돼요')
-    st.caption('교통통제 O = 공식 근거가 있는 통제 대상 · 미확인 = 공식 근거를 찾지 못함 (통제가 없다는 뜻은 아니에요) · '
-               '코스 제공 O = 코스 지도를 볼 수 있음')
 
     if found.empty:
-        st.info('조건에 맞는 대회가 없어요')
+        st.info('조건에 맞는 대회가 없음')
         return None
 
     # 4. 화면에 보여줄 표: 날짜, 대회명, 종목, 교통통제, 코스 제공
@@ -203,20 +173,17 @@ def show_race_list(races):
         names.append(name_with_status(race))  # 취소·코스 없는 대회는 이름 뒤에 표시
     table = found[['날짜', '대회명', '대회종목']].rename(columns={'대회종목': '종목'})
     table['대회명'] = names
-    table['교통통제'] = '미확인'                         # 빈 값: 공식 통제 근거를 찾지 못함 (통제 없음이 아님)
-    table.loc[found['교통통제'] == 1, '교통통제'] = 'O'  # O = 공식 근거가 있는 통제 대상
+    table['교통통제'] = found['교통통제검수']             # O / X / 찾지 못함 / 해당 없음 (data/review/교통통제_검수표.csv)
     table['코스 제공'] = 'X'                             # X = 취소·코스 미제공·코스 미수집이라 지도에 그릴 코스가 없음
     table.loc[found['처리상태'] == '경유지 마킹 완료', '코스 제공'] = 'O'
 
     # 5. 표 띄우기 (조건이 바뀌면 key가 달라져 선택이 풀린다)
     clicked = st.dataframe(table, hide_index=True, width='stretch',
                            on_select='rerun', selection_mode='single-row',
-                           key=f'race_table_{start}_{end}_{keyword}_{event}_{course}_{unknown_only}_{signup_only}')
+                           height=420, key=f'race_table_{keyword}_{control_only}_{signup_only}')
 
     rows = clicked.selection.rows  # 클릭한 행 번호 목록
     if not rows:
         return None
 
-    race = found.iloc[rows[0]]
-    show_race_detail(race)  # 표 바로 아래에 세부 정보
-    return race
+    return found.iloc[rows[0]]  # 세부 정보는 app.py에서 표·지도 아래에 보여준다
