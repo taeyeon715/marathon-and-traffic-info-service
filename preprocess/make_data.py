@@ -33,6 +33,7 @@ sys.path.append(str(ROOT))
 from src import impact                               # 화면과 같은 계산 함수를 그대로 쓴다
 
 DATA = ROOT / 'data' / 'processed'                   # 앱이 읽는 작은 CSV를 두는 곳
+REVIEW = ROOT / 'data' / 'review' / '교통통제_검수표.csv'   # 대회별 교통통제 검수 결과 (O / X / 찾지 못함 / 해당 없음)
 RAW = ROOT / 'data' / 'raw'                          # 원자료 (git에 올리지 않음)
 
 HOURS = impact.hour_columns(impact.FIRST_HOUR, impact.LAST_HOUR + 1)   # ['05시', ..., '16시']
@@ -149,6 +150,9 @@ def make_races(waypoints):
     oct_ = pd.read_csv(DATA / 'marathons_2026_10.csv', dtype={'번호': str})     # 10월 목록
     limits = pd.read_csv(DATA / 'time_limits.csv', dtype={'대회번호': str})
     controls = pd.read_csv(DATA / 'control_times.csv', dtype={'대회번호': str})
+    # 교통통제 검수 결과: O / X / 찾지 못함 / 해당 없음 (대회마다 공식 자료로 확인한 값)
+    review = pd.read_csv(REVIEW, dtype={'대회번호': str}, keep_default_na=False)
+    review = dict(zip(review['대회번호'], review['교통통제']))
 
     # 두 목록에서 필요한 열만 골라 위아래로 붙인다
     info_columns = ['번호', '대회일시', '주최단체', '접수기간', '홈페이지', '기타소개']
@@ -174,9 +178,11 @@ def make_races(waypoints):
             row['출발위도'] = start['위도']
             row['출발경도'] = start['경도']
             row['출발좌표'] = '코스 출발점'
-            # 교통통제: 1 = 공식 근거 있음. 빈 값은 '없음'이 아니라 '미확인'이다
-            if (mine['교통통제'] == 1).any():
-                row['교통통제'] = 1
+
+        # 교통통제: 검수 결과가 O면 1 (계산·필터에 쓰는 값), 검수 결과 글자는 화면 표시용으로 따로 둔다
+        row['교통통제검수'] = review.get(race_id, '찾지 못함')
+        if row['교통통제검수'] == 'O':
+            row['교통통제'] = 1
 
         # 운영 시간: 공식 통제 시간이 있으면 그것, 없으면 출발 시각 + 가장 긴 종목의 제한시간
         start_minutes = impact.parse_start_minutes(race['대회일시'])
@@ -195,7 +201,7 @@ def make_races(waypoints):
         row['출발시각분'] = start_minutes
         rows.append(row)
 
-    columns = ['대회번호', '대회명', '날짜', '대회종목', '대회장소', '처리상태', '코스종목', '교통통제',
+    columns = ['대회번호', '대회명', '날짜', '대회종목', '대회장소', '처리상태', '코스종목', '교통통제', '교통통제검수',
                '출발위도', '출발경도', '출발좌표', '출발시각분', '운영시작분', '운영종료분', '운영시간근거',
                '대회일시', '주최단체', '접수기간', '홈페이지', '기타소개']
     result = pd.DataFrame(rows).reindex(columns=columns)

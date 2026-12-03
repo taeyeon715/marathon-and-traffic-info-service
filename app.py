@@ -2,7 +2,7 @@
 import pandas as pd
 import streamlit as st
 
-from src.race_list import show_race_list   # 예린
+from src.race_list import show_race_list, show_race_detail   # 예린
 from src.course_map import show_course_map # 건우
 from src.traffic import show_traffic       # 하진
 from src.diagnosis import show_diagnosis   # 코스 진단
@@ -25,20 +25,21 @@ st.markdown("<div style='text-align:center; font-size:2.8rem; font-weight:700; p
 tab_browse, tab_diagnosis = st.tabs(['대회 둘러보기', '코스 진단'])
 
 with tab_browse:
-    # 왼쪽(목록 + 지도) / 오른쪽(교통통제)
-    left, right = st.columns([2, 1])
+    # 1행: 왼쪽 대회 목록 / 오른쪽 코스 지도
+    left, right = st.columns([1, 1])
 
     with left:
         race = show_race_list(races)  # 클릭한 대회 한 줄 (없으면 None)
-        show_course_map(race, waypoints)
 
     with right:
-        show_traffic(race)
+        show_course_map(race, waypoints)
 
-    # 하단 질문 영역: 내용은 나중에 채운다 (src/faq.py의 함수는 그대로 두고 여기서 부르지 않는다)
-    st.divider()
-    st.header('마라톤 데이터 분석 질문')
-    st.markdown('---')
+    # 2행: 고른 대회의 세부 정보 (마라톤 온라인 수집 정보), 가로로 길게
+    if race is not None:
+        show_race_detail(race)
+
+    # 3행: 교통통제 정보 (TOPIS)
+    show_traffic(race)
 
 with tab_diagnosis:
     show_diagnosis()

@@ -15,11 +15,9 @@ BUFFER_M = 100           # 코스 근처 정류소: 통제 대회 버스 비율�
 FIRST_HOUR = 5           # 버스 기준값 표의 첫 시간대 (05시: 첫차 무렵)
 LAST_HOUR = 16           # 버스 기준값 표의 마지막 시간대 (16시: 풀코스 통제가 오후까지 이어져서)
 
-# 버스 평소 운행 규모 구간의 경계(회). 실측이 있는 과거 대회 39개로 정했다.
-# 2,000회 이상인 6개 대회는 모두 버스가 줄었다(중앙값 0.63배). 100과 500은 그 아래 대회를 고르게 나누는 값이다.
-BAND_SMALL = 100
-BAND_MIDDLE = 500
-BAND_LARGE = 2000
+# 버스 규모 단계: 실측이 있는 과거 대회를 '평소 버스 정차 횟수' 순으로 줄 세워 4등분(사분위수)한다.
+# 경계값을 사람이 고르지 않고 데이터에서 계산하므로, 과거 대회가 늘면 경계도 함께 바뀐다.
+BAND_QUANTILES = [0.25, 0.5, 0.75]
 DROP_RATIO = 0.9         # 대회 날 버스가 평소의 0.9배 이하(10% 이상 감소)면 '줄었다'고 센다
 
 # 2026년 9월(추석 연휴)~2027년 공휴일. 버스는 공휴일에 일요일 시간표로 다닌다.
@@ -214,17 +212,20 @@ def operating_hours(start_minutes, end_minutes):
     return start_hour, end_hour
 
 
-def control_label(traffic_control, time_basis):
-    """대회의 교통통제 정보를 세 가지로 나눠 표시한다.
+def control_label(traffic_control, time_basis, review=''):
+    """대회의 교통통제 정보를 네 가지로 나눠 표시한다.
 
-    traffic_control: 최종 경유지 CSV의 교통통제 값 (1 = 공식 근거 있음, 빈 값 = 미확인)
+    traffic_control: races.csv의 교통통제 값 (1 = 검수 결과 O, 빈 값 = 그 밖)
     time_basis: races.csv의 운영시간근거
+    review: races.csv의 교통통제검수 값 (O / X / 찾지 못함 / 해당 없음)
     """
     if time_basis == '공식 통제 시간':
         return '공식 통제 시간'
     if traffic_control == 1:
         return '통제 대상, 시간 미공지'
-    return '공식 통제 정보 없음(미확인)'      # 근거가 없을 뿐, '통제 없음'이라는 뜻이 아니다
+    if review == 'X':
+        return '교통통제 없음'
+    return '교통통제 정보 없음'               # 찾지 못했을 뿐, '통제 없음'이라는 뜻이 아니다
 
 
 def minutes_to_clock(minutes):
@@ -233,15 +234,18 @@ def minutes_to_clock(minutes):
 
 
 # ── 4. 과거 대회와 비교 (가중치 없음) ───────────────────────────────────
-def band_number(value):
-    """버스 평소 운행 횟수 → 단계(1~4). 숫자가 클수록 과거에 버스가 실제로 줄어든 대회가 많았던 규모다."""
-    if value < BAND_SMALL:
-        return 1
-    if value < BAND_MIDDLE:
-        return 2
-    if value < BAND_LARGE:
-        return 3
-    return 4
+def band_edges(results):
+    """과거 대회들의 평소 버스 정차 횟수를 4등분하는 경계 3개(1사분위수, 중앙값, 3사분위수)."""
+    return [int(round(results['평소'].quantile(q))) for q in BAND_QUANTILES]
+
+
+def band_number(value, edges):
+    """버스 정차 횟수 → 단계(1~4). 경계값과 같으면 위 단계로 넣는다."""
+    stage = 1
+    for edge in edges:
+        if value >= edge:
+            stage += 1
+    return stage
 
 
 def drop_percent(usual, today):
@@ -251,38 +255,45 @@ def drop_percent(usual, today):
     return int(round((1 - today / usual) * 100))
 
 
-def band_label(value):
-    """버스 평소 운행 횟수 → 규모 구간 이름."""
-    if value < BAND_SMALL:
-        return f'{BAND_SMALL:,}회 미만'
-    if value < BAND_MIDDLE:
-        return f'{BAND_SMALL:,}~{BAND_MIDDLE:,}회'
-    if value < BAND_LARGE:
-        return f'{BAND_MIDDLE:,}~{BAND_LARGE:,}회'
-    return f'{BAND_LARGE:,}회 이상'
+def band_label(stage, edges):
+    """단계 번호 → '1단계 (88회 미만)' 같은 이름."""
+    if stage == 1:
+        return f'1단계 ({edges[0]:,}회 미만)'
+    if stage == len(edges) + 1:
+        return f'{stage}단계 ({edges[-1]:,}회 이상)'
+    return f'{stage}단계 ({edges[stage - 2]:,}~{edges[stage - 1]:,}회)'
+
+
+def rank_among(value, results):
+    """과거 대회 중 몇 번째 규모인가 (1 = 가장 큼)."""
+    return int((results['평소'] > value).sum()) + 1
 
 
 def race_results(race_stops):
-    """버스 실측이 있는 과거 대회마다 평소 운행·대회 날 운행·비율·규모 구간을 구한다."""
+    """버스 실측이 있는 과거 대회마다 평소 운행·대회 날 운행·비율·단계(1~4)를 구한다."""
     measured = race_stops[race_stops['평소'].notna()]
     table = measured.groupby(['대회번호', '대회명', '날짜'])[['평소', '대회날']].sum().reset_index()
     table = table[table['평소'] > 0].copy()
     table['비율'] = (table['대회날'] / table['평소']).round(2)
-    bands = []
-    for value in table['평소']:
-        bands.append(band_label(value))
-    table['구간'] = bands
+    edges = band_edges(table)
+    table['단계'] = [band_number(value, edges) for value in table['평소']]
     return table.sort_values('평소', ascending=False)
 
 
-def band_summary(results):
-    """규모 구간마다 대회 수, 비율 중앙값, 버스가 10% 이상 줄어든 대회 수를 센다."""
+def band_summary(results, controlled_ids):
+    """단계마다 대회 수, 비율 중앙값, 버스가 10% 이상 줄어든 대회 수와 그중 교통통제 대회 수를 센다.
+
+    controlled_ids: 교통통제 대상 대회 번호 집합
+    """
+    edges = band_edges(results)
     rows = []
-    for name in [band_label(0), band_label(BAND_SMALL), band_label(BAND_MIDDLE), band_label(BAND_LARGE)]:
-        part = results[results['구간'] == name]
-        rows.append({'버스 평소 운행': name, '과거 대회 수': len(part),
+    for stage in range(1, len(edges) + 2):
+        part = results[results['단계'] == stage]
+        dropped = part[part['비율'] <= DROP_RATIO]
+        rows.append({'단계': band_label(stage, edges), '과거 대회 수': len(part),
                      '대회 날 버스 (중앙값)': part['비율'].median(),
-                     '10% 이상 줄어든 대회': int((part['비율'] <= DROP_RATIO).sum())})
+                     '10% 이상 줄어든 대회': len(dropped),
+                     '그중 교통통제 대회': int(dropped['대회번호'].isin(controlled_ids).sum())})
     return pd.DataFrame(rows)
 
 
