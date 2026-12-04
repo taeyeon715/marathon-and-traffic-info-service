@@ -11,7 +11,7 @@ import pandas as pd
 M_PER_DEG_LAT = 110540   # 위도 1도 ≈ 110.5 km
 M_PER_DEG_LON = 88290    # 경도 1도 ≈ 111.3 km × cos(37.55°) → 서울 위도에서 약 88.3 km
 # 정류소 거리는 민감도 분석(preprocess/sensitivity.py)으로 정했다
-BUFFER_M = 100           # 코스 근처 정류소: 통제 대회 버스 비율이 100m 0.63 → 300m 0.78 → 1km 0.89로 옅어져 가장 좁은 값
+BUFFER_M = 100           # 코스 근처 정류소: 통제 대회 버스 비율이 100m 0.69 → 300m 0.74 → 1km 0.94로 옅어져 가장 좁은 값
 FIRST_HOUR = 5           # 버스 기준값 표의 첫 시간대 (05시: 첫차 무렵)
 LAST_HOUR = 16           # 버스 기준값 표의 마지막 시간대 (16시: 풀코스 통제가 오후까지 이어져서)
 
@@ -19,6 +19,9 @@ LAST_HOUR = 16           # 버스 기준값 표의 마지막 시간대 (16시: �
 # 경계값을 사람이 고르지 않고 데이터에서 계산하므로, 과거 대회가 늘면 경계도 함께 바뀐다.
 BAND_QUANTILES = [0.25, 0.5, 0.75]
 DROP_RATIO = 0.9         # 대회 날 버스가 평소의 0.9배 이하(10% 이상 감소)면 '줄었다'고 센다
+# 과거 실측의 평소 정차 횟수가 이보다 적으면 %를 보여주지 않는다.
+# 대회가 없던 주말에도 평소 80회 미만이면 10~19%의 날이 '10% 이상 감소'로 보였고, 80회 이상부터 5% 아래였다
+SMALL_SAMPLE = 80
 
 # 2026년 9월(추석 연휴)~2027년 공휴일. 버스는 공휴일에 일요일 시간표로 다닌다.
 # (서울 전체 운행 합: 토요일 약 293만, 일요일 약 283만, 10/3·10/5·10/9는 272만~287만)
@@ -253,6 +256,11 @@ def drop_percent(usual, today):
     if usual <= 0 or today >= usual:
         return 0
     return int(round((1 - today / usual) * 100))
+
+
+def enough_sample(usual):
+    """평소 정차 횟수가 SMALL_SAMPLE 이상이면 True. 적으면 % 감소를 믿기 어렵다."""
+    return usual >= SMALL_SAMPLE
 
 
 def band_label(stage, edges):
