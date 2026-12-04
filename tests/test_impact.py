@@ -119,6 +119,11 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(impact.drop_percent(1000, 1050), 0)      # 늘었으면 0
         self.assertEqual(impact.drop_percent(0, 0), 0)
 
+    def test_enough_sample_boundary(self):
+        self.assertFalse(impact.enough_sample(13))                # 정류소 2곳, 평소 13회 → % 안 보여줌
+        self.assertFalse(impact.enough_sample(79))
+        self.assertTrue(impact.enough_sample(80))                 # 경계값과 같으면 보여줌
+
     def test_band_label_and_edges(self):
         edges = [100, 500, 2000]
         self.assertEqual(impact.band_label(1, edges), '1단계 (100회 미만)')

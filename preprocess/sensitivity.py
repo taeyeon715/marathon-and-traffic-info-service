@@ -27,10 +27,16 @@ SAME_START_M = 1000                                  # 출발점이 이 거리 �
 
 
 def race_type(race):
-    """교통통제 값으로 유형을 나눈다. 빈 값은 '통제 없음'이 아니라 '미확인'이다."""
-    if race['교통통제'] == 1:
-        return '통제 대상(공식 근거)'
-    return '미확인'
+    """races.csv의 교통통제검수 값(O / X / 찾지 못함)으로 유형을 나눈다.
+
+    '찾지 못함'은 자료를 못 찾았다는 뜻이지 '통제 없음'(X)이 아니므로 따로 센다.
+    """
+    review = race['교통통제검수']
+    if review == 'O':
+        return '통제 대상'
+    if review == 'X':
+        return '통제 없음'
+    return review                                    # '찾지 못함' (취소 대회의 '해당 없음'은 분석 대상이 아님)
 
 
 def analyze_course(races, waypoints, places, id_column, days, base, distances):

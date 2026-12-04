@@ -187,11 +187,20 @@ def show_past_card(data, near):
         st.metric('과거 대회 날 버스', '기록 없음')
         st.progress(0, text='이 코스 근처 정류소는 과거 대회 코스 근처였던 적이 없음')
         return
-    percent = impact.drop_percent(past['평소'].sum(), past['대회날'].sum())
-    st.metric('과거 대회 날 버스', f'{percent}% 감소', f"과거 대회 {len(past)}건 · 정류소 {int(past['겹친정류소수'].max())}곳",
-              delta_color='off')
-    st.progress(percent / 100, text=f'평소 {int(past["평소"].sum()):,}회 → 대회 날 {int(past["대회날"].sum()):,}회')
-    st.caption('내 코스 근처 정류소가 과거 대회 코스 근처이기도 했던 날의 실제 기록임. 예측이 아님')
+    usual = past['평소'].sum()
+    today = past['대회날'].sum()
+    counts = f'평소 {int(usual):,}회 → 대회 날 {int(today):,}회'
+    detail = f"과거 대회 {len(past)}건 · 정류소 {int(past['겹친정류소수'].max())}곳"
+    if not impact.enough_sample(usual):
+        # 평소 횟수가 적으면 대회가 없는 날에도 크게 흔들려서 %를 보여주지 않는다
+        st.metric('과거 대회 날 버스', '기록 적음', detail, delta_color='off')
+        st.progress(0, text=counts)
+        st.caption(f'{impact.SMALL_SAMPLE}회 미만은 대회 없는 날에도 크게 흔들림')
+    else:
+        percent = impact.drop_percent(usual, today)
+        st.metric('과거 대회 날 버스', f'{percent}% 감소', detail, delta_color='off')
+        st.progress(percent / 100, text=counts)
+        st.caption('내 코스 근처 정류소가 과거 대회 코스 근처이기도 했던 날의 실제 기록임. 예측이 아님')
     with st.expander('기록 출처 대회'):
         table = past[['날짜', '대회명', '겹친정류소수', '평소', '대회날', '비율']]
         st.dataframe(table.round({'평소': 0, '대회날': 0}), hide_index=True, width='stretch')
