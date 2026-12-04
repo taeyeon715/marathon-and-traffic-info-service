@@ -3,6 +3,13 @@
 코스는 언제나 [(위도, 경도), (위도, 경도), ...] 모양의 리스트로 다룬다.
 전처리(preprocess/)와 화면(src/diagnosis.py)이 같은 함수를 쓰기 때문에
 과거 대회와 새로 입력한 코스가 똑같은 방식으로 계산된다.
+
+이 파일에서 찾기 (어느 화면이 쓰나)
+  1. 거리 계산        코스 근처 정류소 고르기                (지도, 카드 ①②③)
+  2. 버스             평소 버스 정차 횟수, 지나는 노선        (카드 ①)
+  3. 운영 시간 추정   출발 시각 + 제한시간, 교통통제 구분     (입력 칸)
+  4. 과거 대회와 비교 버스 단계(1~4), 대회 날 감소율          (카드 ①③)
+  5. 대신 탈 지하철   정류소에서 역까지 거리, 역 근처 비율    (카드 ②, 10~12월 전체 결과)
 """
 import numpy as np
 import pandas as pd
@@ -22,6 +29,12 @@ DROP_RATIO = 0.9         # 대회 날 버스가 평소의 0.9배 이하(10% 이�
 # 과거 실측의 평소 정차 횟수가 이보다 적으면 %를 보여주지 않는다.
 # 대회가 없던 주말에도 평소 80회 미만이면 10~19%의 날이 '10% 이상 감소'로 보였고, 80회 이상부터 5% 아래였다
 SMALL_SAMPLE = 80
+# 대신 탈 지하철: 서울 정류소 11,215곳에서 가장 가까운 역까지 거리의 중앙값이 483m라서,
+# 500m로 자르면 서울 정류소가 거의 반반(52%)으로 나뉜다
+STATION_WALK_M = 500
+# 근처 정류소가 이보다 적으면 비율 대신 개수로 보여준다.
+# 서울 평균(52%)인 곳이라도 우연히 0%나 100%가 나올 확률: 3곳 25%, 5곳 6%, 10곳 0.2% (0.52ⁿ + 0.48ⁿ)
+MIN_STOPS = 10
 
 # 2026년 9월(추석 연휴)~2027년 공휴일. 버스는 공휴일에 일요일 시간표로 다닌다.
 # (서울 전체 운행 합: 토요일 약 293만, 일요일 약 283만, 10/3·10/5·10/9는 272만~287만)
@@ -320,3 +333,55 @@ def past_results(near, race_stops):
     table = table[table['평소'] > 0].copy()
     table['비율'] = (table['대회날'] / table['평소']).round(2)
     return table.sort_values('겹친정류소수', ascending=False)
+
+
+# ── 5. 대신 탈 지하철 ──────────────────────────────────────────────────
+def nearest_station(lat, lon, stations):
+    """한 점에서 가장 가까운 지하철역의 이름과 직선거리(m)."""
+    d = point_distance_m(lat, lon, stations['위도'], stations['경도'])
+    i = d.argmin()                                          # 가장 가까운 역의 위치
+    return stations['역명'].iloc[i], int(round(d[i]))
+
+
+def add_station_distance(stops, stations):
+    """정류소 표에 '가까운역', '역거리m' 열을 붙인다."""
+    names = []
+    distances = []
+    for lat, lon in zip(stops['위도'], stops['경도']):
+        name, distance = nearest_station(lat, lon, stations)
+        names.append(name)
+        distances.append(distance)
+    result = stops.copy()
+    result['가까운역'] = names
+    result['역거리m'] = distances
+    return result
+
+
+def station_share(near):
+    """정류소 중 지하철역이 걸어갈 거리(STATION_WALK_M) 안에 있는 곳의 수와 비율(%)."""
+    if len(near) == 0:
+        return 0, 0
+    count = int((near['역거리m'] <= STATION_WALK_M).sum())
+    return count, int(round(count / len(near) * 100))
+
+
+def enough_stops(count):
+    """정류소가 MIN_STOPS곳 이상이면 True. 적으면 한두 곳 차이로 비율이 0%·100%가 된다."""
+    return count >= MIN_STOPS
+
+
+def season_table(race_stops, stops, races):
+    """10~12월 대회마다 코스 근처 정류소 수, 그중 역 근처 정류소 수, 평소·대회 날 버스를 한 표로 모은다.
+
+    버스 실측이 없는 대회(실측 기간 뒤에 열리는 대회)는 평소·대회날이 빈 값이다.
+    """
+    merged = race_stops.merge(stops[['정류소ID', '역거리m']], on='정류소ID')
+    merged['역근처'] = merged['역거리m'] <= STATION_WALK_M
+    groups = merged.groupby(['대회번호', '대회명', '날짜'])
+    table = groups[['평소', '대회날']].sum(min_count=1)       # min_count=1: 값이 하나도 없으면 0이 아니라 빈 값
+    table['정류소'] = groups['정류소ID'].count()
+    table['역근처'] = groups['역근처'].sum()
+    table = table.reset_index()
+    table['역근처비율'] = (table['역근처'] / table['정류소'] * 100).round()
+    table = table.merge(races[['대회번호', '교통통제검수']], on='대회번호')
+    return table.sort_values('정류소', ascending=False)

@@ -164,6 +164,50 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(table['겹친정류소수'].tolist(), [2])
         self.assertEqual(table['비율'].tolist(), [0.5])
 
+
+class StationTests(unittest.TestCase):
+    # 광화문에서 북쪽으로 300m에 '가'역, 2,000m에 '나'역
+    STATIONS = pd.DataFrame({'역명': ['가', '나'],
+                             '위도': [COURSE[0][0] + 300 / impact.M_PER_DEG_LAT,
+                                    COURSE[0][0] + 2000 / impact.M_PER_DEG_LAT],
+                             '경도': [COURSE[0][1], COURSE[0][1]]})
+
+    def test_nearest_station(self):
+        name, distance = impact.nearest_station(COURSE[0][0], COURSE[0][1], self.STATIONS)
+        self.assertEqual((name, distance), ('가', 300))
+
+    def test_add_station_distance_and_share(self):
+        # 정류소 A는 광화문(가역 300m), B는 남쪽 400m(가역 700m), C는 북쪽 1,800m(나역 200m)
+        stops = pd.DataFrame({'정류소ID': ['A', 'B', 'C'],
+                              '위도': [COURSE[0][0], COURSE[0][0] - 400 / impact.M_PER_DEG_LAT,
+                                     COURSE[0][0] + 1800 / impact.M_PER_DEG_LAT],
+                              '경도': [COURSE[0][1]] * 3})
+        table = impact.add_station_distance(stops, self.STATIONS)
+        self.assertEqual(table['가까운역'].tolist(), ['가', '가', '나'])
+        self.assertEqual(table['역거리m'].tolist(), [300, 700, 200])
+        # 500m 안은 A·C 두 곳 → 3곳 중 2곳 = 67%
+        self.assertEqual(impact.station_share(table), (2, 67))
+        self.assertEqual(impact.station_share(table.iloc[0:0]), (0, 0))      # 정류소가 없으면 0
+
+    def test_enough_stops_boundary(self):
+        self.assertFalse(impact.enough_stops(9))
+        self.assertTrue(impact.enough_stops(10))
+
+    def test_season_table(self):
+        stops = pd.DataFrame({'정류소ID': ['A', 'B', 'C'], '역거리m': [100, 900, 500]})
+        races = pd.DataFrame({'대회번호': ['1', '2'], '교통통제검수': ['O', 'X']})
+        race_stops = pd.DataFrame({
+            '대회번호': ['1', '1', '2'], '대회명': ['가', '가', '나'],
+            '날짜': ['2026-11-01', '2026-11-01', '2026-12-05'], '정류소ID': ['A', 'B', 'C'],
+            '평소': [10, 30, None], '대회날': [5, 15, None]})
+        table = impact.season_table(race_stops, stops, races)
+        # 대회 '가': 정류소 2곳 중 A만 역 근처 → 50%, 평소 40. 대회 '나': 1곳 중 1곳(경계 500m 포함), 실측 없음
+        self.assertEqual(table['대회명'].tolist(), ['가', '나'])
+        self.assertEqual(table['역근처비율'].tolist(), [50, 100])
+        self.assertEqual(table['평소'].tolist()[0], 40)
+        self.assertTrue(pd.isna(table['평소'].tolist()[1]))
+
+
 class GpxTests(unittest.TestCase):
     def test_read_gpx_with_any_attribute_order(self):
         text = ('<gpx><trk><trkseg><trkpt lon="126.9769" lat="37.5726"></trkpt>'

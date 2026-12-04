@@ -1,4 +1,16 @@
 # 실행: streamlit run app.py
+#
+# 화면의 어느 부분이 어느 파일에 있나
+#   [대회 둘러보기 탭]
+#     대회 목록·검색·대회 정보      src/race_list.py
+#     코스 지도                     src/course_map.py
+#     교통통제 정보                 src/traffic.py
+#   [코스 진단 탭]
+#     입력·지도·카드 ①②③          src/diagnosis.py
+#     코스 넣기(불러오기·찍기·GPX)  src/course_input.py
+#     맨 아래 10~12월 전체 결과     src/season.py
+#     계산 함수 (화면 코드 없음)    src/impact.py
+#   [앱이 읽는 CSV 만들기]          preprocess/make_data.py
 import pandas as pd
 import streamlit as st
 
