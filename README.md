@@ -140,7 +140,6 @@ src/
   diagnosis.py           코스 진단 탭 (입력, 지도, 카드 ①②③)
   season.py              코스 진단 탭 맨 아래: 10~12월 대회 전체 진단 결과 (해석, 산점도, 표)
   impact.py              계산 함수 (거리, 정차 횟수, 운영 시간, 단계, 지하철역 거리, 과거 대회 비교)
-  faq.py                 자주 묻는 질문 (지금은 화면에서 쓰지 않음)
 preprocess/
   make_data.py           원자료 → 앱이 읽는 CSV
   sensitivity.py         거리 기준 민감도 분석
@@ -196,6 +195,6 @@ tests/                 지도 검증, 계산 함수 손계산 검증
 | 건우 | 코스 지도: 경유지를 Folium 지도에 선과 마커로 표시 | `src/course_map.py` |
 | 하진 | 교통통제 정보: 통제 대회의 구간·시간 정리, 검수표 갱신 | `src/traffic.py`, `data/review/` |
 | 예린 | 대회 목록: 표, 검색·필터, 취소·코스 없는 대회 표시 | `src/race_list.py` |
-| 서영 | 자주 묻는 질문 + 디자인 | `src/faq.py` |
+| 서영 | 디자인 | — |
 
 코스 진단(`src/impact.py`, `src/diagnosis.py`, `src/course_input.py`, `preprocess/`)은 공통 작업
