@@ -86,12 +86,10 @@ def choose_mode():
         if st.button('기존 대회 코스 진단', key='pick_existing', icon=':material/directions_run:', width='stretch'):
             st.session_state.diag_mode = MODE_EXISTING
             st.rerun()
-        st.caption('10~12월 서울 대회 52개 중 하나를 골라, 그 대회 코스가 버스에 준 영향을 봄')
     with col2:
         if st.button('새로운 코스 올리기', key='pick_new', icon=':material/add_location_alt:', width='stretch'):
             st.session_state.diag_mode = MODE_NEW
             st.rerun()
-        st.caption('지도에 코스를 직접 찍거나 GPX 파일을 올려, 대회를 열기 전에 영향을 미리 봄')
     return None
 
 
@@ -113,7 +111,7 @@ def race_hours(race):
     clock = f"{impact.minutes_to_clock(race['운영시작분'])}~{impact.minutes_to_clock(race['운영종료분'])}"
     if race['운영시간근거'] == '공식 통제 시간':
         return (start_hour, end_hour), f'공식 통제 시간 {clock}'
-    return (start_hour, end_hour), f'예상 운영 시간 {clock} (출발 시각과 제한시간으로 추정)'
+    return (start_hour, end_hour), f'예상 운영 시간 {clock}'
 
 
 def race_courses_with_kinds(waypoints, race_id):
@@ -143,7 +141,7 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
             st_folium(base_map([], []), height=MAP_HEIGHT, use_container_width=True, key='empty_map',
                       returned_objects=[])
         with right:
-            st.info('위에서 대회를 고르면 왼쪽 지도에 코스가 나오고, 여기에 진단 결과가 나옴')
+            st.info('대회 고르면 결과 출력')
         return
 
     courses = race_courses_with_kinds(data['waypoints'], race['대회번호'])
@@ -189,7 +187,7 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
         st.markdown(no_strike(f':material/calendar_today: **{date_text(date)}** &nbsp; '
                               f':material/schedule: **{hours_text}**  \n'
                               f':material/location_on: {race["대회장소"]} &nbsp; :material/traffic: {control}  \n'
-                              f':material/route: {", ".join(events)} (버스·지하철·상권은 전체 종목, 겹친 구간은 {longest} 기준)'))
+                              f':material/route: {", ".join(events)}'))
         show_legend(with_others=bool(others), sections=sections)
 
     remember_course(data, near, date, start_hour, end_hour)
@@ -229,12 +227,12 @@ def show_new(data, bus_period):
             title.markdown('#### 새 코스 진단')
             if len(course) < 2:
                 if method == METHOD_GPX:
-                    st.info('왼쪽에서 GPX 파일을 올리면 여기에 진단 결과가 나옴')
+                    st.info('GPX 파일 올리면 결과 출력')
                 else:
                     st.info('**진단하기** 누르면 결과 출력')
                 return
             if date is None:
-                st.info('위에서 대회 날짜를 고르면 진단 결과가 나옴')
+                st.info('대회 날짜 고르면 결과 출력')
                 return
             same_day, shared_text = same_day_info(data, near, date, 'new')
             # 제목 오른쪽에 작게: 날짜·시간·길이, 같은 날 겹치는 대회

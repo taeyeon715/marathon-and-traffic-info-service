@@ -1,4 +1,6 @@
-# 10~12월 대회 비교 탭: 카드 ①②와 같은 계산을 지난 대회 전체에 적용, 진단한 코스는 ★
+# 10~12월 대회 비교 탭: 카드 ①②와 같은 계산을 10~12월 대회 전체에 적용, 진단한 코스는 ★
+import datetime
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
@@ -17,44 +19,25 @@ NAME_LENGTH = 9                                      # 그래프 점 옆에 적�
 LABEL_OFFSETS = [(6, 8), (6, -14)]
 
 
-def kind_share(data, table, kind):
-    """검수 결과가 kind인 대회들의 코스 근처 정류소(중복 없이) 수와 그중 역 근처 비율(%)"""
-    race_ids = set(table.loc[table['교통통제검수'] == kind, '대회번호'])
+def usual_for_chart(data, table):
+    """그래프 가로축에 쓸 대회별 평소 정차 횟수. 버스 실측이 없는 대회도 평소 값은 계산할 수 있어서 채운다.
+    운영 시간을 모르는 대회는 계산할 수 없으므로 비워 둔다"""
+    races = data['races']
     race_stops = data['race_stops']
-    stop_ids = set(race_stops.loc[race_stops['대회번호'].isin(race_ids), '정류소ID'])
-    stops = data['stops'][data['stops']['정류소ID'].isin(stop_ids)]
-    count, share = impact.station_share(stops)
-    return len(stops), share
+    values = []
+    for race_id, value in zip(table['대회번호'], table['평소']):
+        race = races[races['대회번호'] == race_id].iloc[0]
+        if pd.isna(value) and not pd.isna(race['운영시작분']):
+            near = race_stops[race_stops['대회번호'] == race_id]
+            start_hour, end_hour = impact.operating_hours(int(race['운영시작분']), int(race['운영종료분']))
+            kind = impact.day_type(datetime.date.fromisoformat(race['날짜']))
+            value = impact.bus_exposure(near, data['bus_base'], kind, start_hour, end_hour)
+        values.append(value)
+    return values
 
 
-def show_findings(data, table, seoul_share):
-    """전체 결과를 세 줄로 해석한다. 숫자는 모두 표에서 계산한다"""
-    results = impact.race_results(data['race_stops'])       # 버스 실측이 있는 대회
-    dropped = results[results['비율'] <= impact.DROP_RATIO]
-    controlled_ids = set(table.loc[table['교통통제검수'] == 'O', '대회번호'])
-    dropped_controlled = int(dropped['대회번호'].isin(controlled_ids).sum())
-    st.markdown(f'- 버스 실측 대회 {len(results)}개 중 **{len(dropped)}개**가 대회 날 버스 10% 이상 감소, '
-                f'그중 교통통제 대회 {dropped_controlled}개')
-
-    o_stops, o_share = kind_share(data, table, 'O')
-    x_stops, x_share = kind_share(data, table, 'X')
-    # '**86%**가'처럼 % 뒤에 바로 글자가 오면 굵은 글씨가 깨져서, 숫자를 문장 끝에 둔다
-    st.markdown(f'- 교통통제 대회 코스 근처 정류소 {o_stops}곳 중 지하철역 {impact.STATION_WALK_M}m 안: '
-                f'**{o_share}%** (통제 없는 대회 {x_stops}곳 중 {x_share}%, 서울 전체 {seoul_share}%)')
-
-    # 정류소가 충분한 대회 중 대신 탈 지하철이 서울 평균보다 적은 대회
-    enough = table[table['정류소'] >= impact.MIN_STOPS]
-    weak = enough[enough['역근처비율'] < seoul_share]
-    names = ', '.join(weak['대회명'])
-    if names == '':
-        names = '없음'
-    st.markdown(f'- 정류소 {impact.MIN_STOPS}곳 이상 대회 {len(enough)}개 중 역 근처 정류소가 서울 평균보다 적은 대회 '
-                f'{len(weak)}개: **{names}**')
-
-
-def draw_chart(table, edges, seoul_share, exposure, near):
-    """대회마다 점 하나: 가로 = 평소 버스 정차 횟수, 세로 = 지하철역 근처 정류소 비율. 내 코스는 ★"""
-    shown = table[(table['평소'] > 0) & (table['정류소'] >= impact.MIN_STOPS)]
+def draw_chart(shown, edges, seoul_share, exposure, near):
+    """대회마다 점 하나: 가로 = 평소 버스 정차 횟수, 세로 = 지하철역 근처 정류장 비율. 내 코스는 ★"""
     fig, ax = plt.subplots(figsize=(9, 4.6))
     for kind in KIND_NAMES:
         part = shown[shown['교통통제검수'] == kind]
@@ -68,10 +51,10 @@ def draw_chart(table, edges, seoul_share, exposure, near):
         ax.scatter([exposure], [share], color='black', marker='*', s=500, label='내 코스')
     for edge in edges:                                   # 버스 단계 경계 (사분위수)
         ax.axvline(edge, color='gray', linestyle=':')
-    ax.axhline(seoul_share, color='gray', linestyle='--')  # 서울 전체 정류소의 비율
+    ax.axhline(seoul_share, color='gray', linestyle='--')  # 서울 전체 정류장의 비율
     ax.set_xscale('log')                                 # 대회마다 수십 회~수만 회라 로그 눈금
     ax.set_xlabel('평소 버스 정차 횟수 (회, 로그 눈금)')
-    ax.set_ylabel(f'지하철역 {impact.STATION_WALK_M}m 안 정류소 (%)')
+    ax.set_ylabel(f'지하철역 {impact.STATION_WALK_M}m 안 정류장 (%)')
     ax.set_ylim(-5, 105)
     ax.legend(fontsize=9, loc='upper left', markerscale=0.6)
     fig.tight_layout()
@@ -90,7 +73,7 @@ def drop_text(usual, today):
 def show_table(table):
     """대회별 값을 표로 보여준다"""
     view = pd.DataFrame({'날짜': table['날짜'], '대회명': table['대회명'], '교통통제': table['교통통제검수'],
-                         '근처 정류소': table['정류소'], '역 근처 정류소': table['역근처'],
+                         '근처 정류장': table['정류소'], '역 근처 정류장': table['역근처'],
                          '평소 버스': table['평소'], '대회 날 버스': table['대회날']})
     drops = []
     for usual, today in zip(table['평소'], table['대회날']):
@@ -100,23 +83,29 @@ def show_table(table):
 
 
 def show_season(data, near=None, exposure=0):
-    """탭 전체. near: 코스 진단 탭에서 진단한 코스 근처 정류소 (없으면 None), exposure: 그 코스의 평소 버스 정차 횟수"""
+    """탭 전체. near: 코스 진단 탭에서 진단한 코스 근처 정류장 (없으면 None), exposure: 그 코스의 평소 버스 정차 횟수"""
+    diagnosed = near is not None
     if near is None:
         near = data['stops'].iloc[0:0]
     table = impact.season_table(data['race_stops'], data['stops'], data['races'])
     edges = impact.band_edges(impact.race_results(data['race_stops']))
     seoul_count, seoul_share = impact.station_share(data['stops'])
+    # 그래프에는 정류장이 충분한 대회만 찍는다 (적으면 비율이 0%·100%로 쏠린다)
+    chart = table[table['정류소'] >= impact.MIN_STOPS].copy()
+    chart['평소'] = usual_for_chart(data, chart)
+    shown = chart[chart['평소'] > 0]
 
     with st.container(border=True):
         st.markdown('#### 10~12월 대회와 비교')
-        st.caption(f'지난 대회 {len(table)}개에 코스 진단 카드 ①②와 같은 계산 적용. ★: 코스 진단 탭에서 진단한 코스')
-        col1, col2 = st.columns([1.6, 1], gap='large')
-        with col1:
-            st.pyplot(draw_chart(table, edges, seoul_share, exposure, near))
-            st.caption(f'오른쪽 아래일수록 버스는 많고 대신 탈 지하철은 적은 코스. 가로 점선은 서울 평균 {seoul_share}%, '
-                       f'세로 점선은 버스 단계 경계. 이름은 4단계 대회만 적음')
-        with col2:
-            st.markdown('**지난 대회에서 나온 결과**')
-            show_findings(data, table, seoul_share)
+        side1, middle, side2 = st.columns([1, 4, 1])      # 그래프를 가운데에 둔다
+        with middle:
+            st.pyplot(draw_chart(shown, edges, seoul_share, exposure, near))
+            st.caption(f'정류장 {impact.MIN_STOPS}곳 이상인 대회 {len(shown)}개. '
+                       f'가로 점선: 서울 평균 {seoul_share}% · 세로 점선: 버스 단계 경계')
+            # 진단한 코스가 그래프 조건에 못 미치면 ★이 없는 이유를 적는다
+            if diagnosed and not impact.enough_stops(len(near)):
+                st.caption(f'진단한 코스는 정류장 {impact.MIN_STOPS}곳 미만이라 ★ 없음')
+            elif diagnosed and exposure == 0:
+                st.caption('진단한 코스는 평소 버스 기록이 없어 ★ 없음')
         with st.expander('대회별 표'):
             show_table(table)
