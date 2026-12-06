@@ -57,7 +57,7 @@ SCREEN_CSS = """
 [class*="st-key-card_"] { padding: 0.55rem 0.9rem !important; }
 [class*="st-key-card_"] button { min-height: 2rem; padding: 0.1rem 0.6rem; }
 .st-key-card_station [data-testid="stProgressBarTrack"] > div { background-color: #2563eb; }
-.st-key-card_shared [data-testid="stProgressBarTrack"] > div { background-color: #16a34a; }
+.st-key-card_shop [data-testid="stProgressBarTrack"] > div { background-color: #16a34a; }
 </style>
 """
 
@@ -75,6 +75,8 @@ def load_data():
     data['waypoints'] = pd.read_csv('data/processed/마라톤_10-12월_최종_경유지.csv', dtype={'대회번호': str})
     data['race_stops'] = pd.read_csv('data/processed/race_stops.csv', dtype={'대회번호': str, '정류소ID': str})
     data['bus_period'] = pd.read_csv('data/processed/bus_period.csv', dtype=str)
+    data['shops'] = pd.read_csv('data/processed/shops.csv')              # 음식·소매 가게 위치 (카드 ③)
+    data['race_shops'] = pd.read_csv('data/processed/race_shops.csv', dtype={'대회번호': str})
     return data
 
 
@@ -187,7 +189,8 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
                            key=f"others_{race['대회번호']}", disabled=with_course == 0)
             if shared_text:
                 st.caption(shared_text)
-            show_cards(data, near, courses[longest][0], date, start_hour, end_hour, bus_period, overlap)
+            show_cards(data, near, courses[longest][0], date, start_hour, end_hour, bus_period,
+                       [c for c, kinds in courses.values()])
 
     others = []
     if on:
@@ -205,7 +208,7 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
         st.markdown(no_strike(f':material/calendar_today: **{date_text(date)}** &nbsp; '
                               f':material/schedule: **{hours_text}**  \n'
                               f':material/location_on: {race["대회장소"]} &nbsp; :material/traffic: {control}  \n'
-                              f':material/route: {", ".join(events)} (버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준)'))
+                              f':material/route: {", ".join(events)} (버스·지하철·상권은 전체 종목, 겹친 구간은 {longest} 기준)'))
         show_legend(with_others=bool(others), sections=overlap['sections'])
 
     remember_course(data, near, date, start_hour, end_hour)
@@ -247,7 +250,7 @@ def show_new(data, bus_period):
                 if method == METHOD_GPX:
                     st.info('왼쪽에서 GPX 파일을 올리면 여기에 진단 결과가 나옴')
                 else:
-                    st.info('왼쪽 지도에 코스를 찍고 **진단하기**를 누르면 결과가 나옴. 그다음부터는 점을 바꾸면 결과도 바로 바뀜')
+                    st.info('**진단하기** 누르면 결과 출력')
                 return
             if date is None:
                 st.info('위에서 대회 날짜를 고르면 진단 결과가 나옴')
@@ -260,7 +263,7 @@ def show_new(data, bus_period):
                 small = small + '<br>' + shared_text.replace(':material/warning: ', '⚠ ')
             info.markdown(f"<div style='text-align:right; font-size:0.8rem; color:#6b7280'>{small}</div>",
                           unsafe_allow_html=True)
-            show_cards(data, near, course, date, start_hour, end_hour, bus_period, overlap)
+            show_cards(data, near, course, date, start_hour, end_hour, bus_period, [course])
 
     remember_course(data, near, date, start_hour, end_hour)
 

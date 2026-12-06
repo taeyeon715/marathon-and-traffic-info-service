@@ -127,7 +127,7 @@ def course_layer(courses, near, sections=()):
                             tooltip=f'{name} {impact.course_length_km(course)}km').add_to(layer)
     for section in sections:
         folium.PolyLine(section, color=SHARED_COLOR, weight=7, opacity=1,
-                        tooltip='③ 대표 대회와 겹친 구간', interactive=False).add_to(layer)
+                        tooltip='교통통제 대회와 겹친 구간', interactive=False).add_to(layer)
     for course, kinds in courses.values():
         for point, kind in zip(course, kinds):
             color, radius = point_style(kind)
@@ -147,7 +147,7 @@ def show_legend(with_turn=True, with_others=False, sections=()):
 
     rows = [line(LINE_COLOR) + '내 코스']
     if sections:
-        rows.append(line(SHARED_COLOR) + '③ 대표 대회와 겹친 구간')
+        rows.append(line(SHARED_COLOR) + '교통통제 대회와 겹친 구간')
     if with_turn:                                          # 기존 대회 코스: 출발·반환·도착
         rows.append(dot(START_COLOR) + '출발 ' + dot(TURN_COLOR) + '반환 ' + dot(FINISH_COLOR) + '도착')
     else:                                                  # 새 코스: 첫 점 출발, 마지막 점 도착
