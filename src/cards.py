@@ -105,7 +105,7 @@ def station_dialog(info):
             st.markdown('없음')
         else:
             st.markdown(', '.join(f'{station} ({n})' for station, n in by_station.items()))
-    st.caption('거리: 직선거리')
+    st.caption(f"거리: 직선거리. 서울 전체 정류장은 {info['seoul_share']}%가 역 {limit}m 안")
 
 
 def card_header(title, button_key):
@@ -205,23 +205,17 @@ def station_card(data, near, start_point):
 
     with st.container(border=True, key='card_station'):
         open_details = card_header('② 500m 내 버스 대신 이용할 수 있는 지하철', 'details_station')
-        col1, col2 = st.columns([1.1, 1.6], vertical_alignment='center')
-        label = f'역까지 걸어서 {minutes}분 안인 정류장'
+        label = '역 근처 정류장'                           # 화면에는 숨기고 숫자만 보여준다
         if near.empty:
-            col1.metric(label, '-', help=help_text)
-            col2.progress(0, text='코스 옆 정류장 없음')
+            st.metric(label, '-', help=help_text, label_visibility='collapsed')
         else:
             count, share = impact.station_share(near)
-            col1.metric(label, f'{len(near)}곳 중 {count}곳', help=help_text)
-            if not impact.enough_stops(len(near)):
-                # 정류장이 적으면 한두 곳 차이로 0%·100%가 되므로 비율을 내지 않는다 (impact.MIN_STOPS)
-                col2.progress(0, text=f'정류장 {impact.MIN_STOPS}곳 미만은 비율을 내지 않음 (서울 평균 {seoul_share}%)')
-            elif count == len(near):
-                col2.progress(1.0, text=f'모든 정류장에서 지하철로 갈아탈 수 있음 (서울 평균 {seoul_share}%)')
-            else:
-                col2.progress(share / 100, text=f'정류장 {share}%에서 지하철로 갈아탈 수 있음 (서울 평균 {seoul_share}%)')
+            st.metric(label, f'{len(near)}곳 중 {count}곳', help=help_text, label_visibility='collapsed')
+            # 정류장이 적으면 한두 곳 차이로 0%·100%가 되므로 10곳 이상일 때만 비율 막대를 그린다 (impact.MIN_STOPS)
+            if impact.enough_stops(len(near)):
+                st.progress(share / 100)
     if open_details:
-        station_dialog({'near': near, 'name': name, 'distance': distance})
+        station_dialog({'near': near, 'name': name, 'distance': distance, 'seoul_share': seoul_share})
 
 
 @st.cache_data
