@@ -20,6 +20,8 @@
     race_stops.csv   대회 × 코스 근처 정류소별 평소 운행과 대회 날 실제 운행 (실측·겹침 확인용)
     bus_period.csv   버스 실측이 있는 첫 날과 마지막 날 (화면 안내문용)
     subway_days.csv  9~10월 날짜 × 역별 승차·하차 인원
+    shops.csv        음식·소매 가게의 업종과 위치 (카드 ③ 주변 상권)
+    race_shops.csv   대회 × 모든 종목 코스 옆 100m 음식·소매 가게 수
 """
 import sys
 import zipfile
@@ -310,6 +312,37 @@ def make_bus_days(bus, stops, races, waypoints):
     save(days[['날짜', '요일구분', '정류소ID', '대회영향'] + HOURS], 'bus_days.csv')
 
 
+# ── 상권 (카드 ③) ─────────────────────────────────────────────────────
+SHOP_KINDS = ['음식', '소매']     # 길을 막으면 손님 발길이 끊기는 업종만 (사무실·학원 등은 뺀다)
+
+
+def make_shops():
+    """소상공인시장진흥공단 상가 정보(서울)에서 음식·소매 가게의 업종과 위치만 남긴다."""
+    path = list((RAW / '상권').glob('*.csv'))[0]
+    shops = pd.read_csv(path, dtype=str, usecols=['상권업종대분류명', '위도', '경도'])
+    shops = shops[shops['상권업종대분류명'].isin(SHOP_KINDS)]
+    shops.columns = ['업종', '경도', '위도']                # 원자료 열 순서: 업종, 경도, 위도
+    shops['위도'] = pd.to_numeric(shops['위도'], errors='coerce').round(6)
+    shops['경도'] = pd.to_numeric(shops['경도'], errors='coerce').round(6)
+    shops = shops.dropna()[['업종', '위도', '경도']]
+    save(shops, 'shops.csv')
+    return shops
+
+
+def make_race_shops(shops, races, waypoints):
+    """대회마다 모든 종목 코스 옆(100m) 음식·소매 가게 수를 센다 (카드 ③의 적음·보통·많음 기준)."""
+    rows = []
+    for race_id in waypoints['대회번호'].drop_duplicates():
+        courses = []
+        for event in events_of(waypoints, race_id):
+            courses.append(course_of(waypoints, race_id, event))
+        near = impact.shops_near_courses(shops, courses)
+        name = races.loc[races['대회번호'] == race_id, '대회명'].iloc[0]
+        rows.append({'대회번호': race_id, '대회명': name, '가게수': len(near),
+                     '음식': int((near['업종'] == '음식').sum()), '소매': int((near['업종'] == '소매').sum())})
+    save(pd.DataFrame(rows), 'race_shops.csv')
+
+
 # ── 7. 도로 교통량 ─────────────────────────────────────────────────────
 def make_road(races, waypoints):
     """교통량 조사 지점 위치, 10월 날짜별 통행량(유입+유출 합), 지점별 평소 통행량. (민감도 분석용)"""
@@ -430,4 +463,5 @@ if __name__ == '__main__':
     make_road(races, waypoints)
     make_subway_days()
     make_race_stops(stops, races, waypoints, bus)
+    make_race_shops(make_shops(), races, waypoints)
     print('끝')

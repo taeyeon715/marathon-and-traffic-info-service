@@ -11,7 +11,8 @@
   4. 과거 대회와 비교 버스 단계(1~4), 대회 날 감소율          (카드 ①③)
   5. 대신 탈 지하철   정류소에서 역까지 거리, 역 근처 비율    (카드 ②, 10~12월 전체 결과)
   6. 같은 날 대회     그날 열리는 다른 대회와 겹치는 정류소   (진단 결과 위 한 줄)
-  7. 같은 길 대회     코스 좌표끼리 비교해 겹친 길이(km)      (카드 ③)
+  7. 같은 길 대회     코스 좌표끼리 비교해 겹친 길이(km)      (지도의 겹친 구간)
+  8. 주변 상권        코스 옆 음식·소매 가게 수, 3단계         (카드 ③)
 """
 import numpy as np
 import pandas as pd
@@ -41,6 +42,9 @@ MIN_STOPS = 10
 OVERLAP_STEP_M = 50      # 내 코스를 이 간격의 점으로 나눠서 하나씩 본다 (점 하나 = 길 50m)
 OVERLAP_M = 30           # 다른 대회 코스 선과 이 거리 안이면 같은 길 (왕복 8차로 도로 폭 ≈ 30m, 손으로 찍은 좌표 오차 감안)
 MIN_OVERLAP_KM = 0.5     # 이만큼 이상 겹쳐야 '같은 길을 지나간 대회'로 센다 (교차로에서 엇갈리기만 하면 약 60m)
+# 주변 상권: 코스 옆 음식·소매 가게 수. 길을 막으면 손님 발길이 끊기는 업종만 센다 (사무실 등은 뺀다)
+SHOP_M = 100             # 코스 옆 정류장과 같은 거리 기준 (BUFFER_M)
+SHOP_QUANTILES = [1 / 3, 2 / 3]   # 지난 대회를 가게 수 순으로 3등분 → 적음·보통·많음 (경계를 사람이 고르지 않는다)
 
 # 2026년 9월(추석 연휴)~2027년 공휴일. 버스는 공휴일에 일요일 시간표로 다닌다.
 # (서울 전체 운행 합: 토요일 약 293만, 일요일 약 283만, 10/3·10/5·10/9는 272만~287만)
@@ -473,3 +477,38 @@ def shared_road_sections(my_course, other_courses):
                 sections.append([points[i - 1]])
             sections[-1].append(points[i])
     return round(float(lengths.sum()), 1), round(float(lengths[any_hit].sum()), 1), per_race, sections
+
+
+# ── 8. 주변 상권 ───────────────────────────────────────────────────────
+def nearby_shops(shops, points, limit_m=SHOP_M):
+    """코스에서 limit_m 안에 있는 가게. shops: 업종·위도·경도 표 (전처리에서 음식·소매만 남긴 것)
+
+    가게가 24만 곳이라 전부 거리를 재면 느리다. 먼저 코스를 둘러싼 네모(여유 limit_m) 밖 가게를 빼고 잰다.
+    """
+    lats = [p[0] for p in points]
+    lons = [p[1] for p in points]
+    pad_lat = limit_m / M_PER_DEG_LAT
+    pad_lon = limit_m / M_PER_DEG_LON
+    box = shops[(shops['위도'] >= min(lats) - pad_lat) & (shops['위도'] <= max(lats) + pad_lat)
+                & (shops['경도'] >= min(lons) - pad_lon) & (shops['경도'] <= max(lons) + pad_lon)]
+    if len(box) == 0:
+        return box
+    return box[distance_to_course_m(box['위도'], box['경도'], points) <= limit_m]
+
+
+def shops_near_courses(shops, courses):
+    """여러 코스(한 대회의 종목들) 중 하나라도 limit 안인 가게. 두 코스에 다 가까운 가게는 한 번만 센다."""
+    parts = []
+    for course in courses:
+        if len(course) >= 2:
+            parts.append(nearby_shops(shops, course))
+    if not parts:
+        return shops.iloc[0:0]
+    near = pd.concat(parts)
+    return near[~near.index.duplicated()]                   # 같은 가게(같은 행 번호)는 한 번만
+
+
+def shop_edges(race_shops):
+    """지난 대회들의 코스 옆 가게 수를 3등분하는 경계 2개."""
+    return [int(round(race_shops['가게수'].quantile(q))) for q in SHOP_QUANTILES]
+

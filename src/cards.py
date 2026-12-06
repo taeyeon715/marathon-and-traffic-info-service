@@ -6,17 +6,17 @@
        이 길에서 교통통제한 예전 대회 날 같은 정류장의 실제 버스 감소도 함께 (실제 기록).
   ② 500m 내 버스 대신 이용할 수 있는 지하철   station_card, station_dialog
        코스 옆 정류장 중 걸어서 7분(500m) 안에 지하철역이 있는 곳의 수와 비율.
-  ③ 교통통제 대회와 겹친 구간   shared_card, shared_dialog
-       내 코스 좌표와 다른 대회 코스 좌표를 직접 비교한다 (버스 자료를 쓰지 않음).
-       가장 많이 겹친 교통통제 대회를 지도에 표시하고, 팝업에서는 대회별 겹친 길이를 비교한다.
+  ③ 코스 주변 상권   shop_card, shop_dialog
+       코스 옆 100m 음식·소매 가게 수. 지난 대회 52개를 이 수로 3등분해 적음·보통·많음으로 표시.
+  (지도의 '교통통제 대회와 겹친 구간'은 shared_info가 계산한다. 카드는 없다)
 
 각 카드 제목 옆의 '자세히' 버튼을 누르면 해당 팝업이 열린다.
 
 이 파일에서 찾기
   no_strike, lines, stage_range, ratio_text, short_date   글자 만들기 도우미
   stage_bar                                                팝업 안 그림
-  bus_dialog, station_dialog, shared_dialog                '자세히' 팝업 (@st.dialog)
-  bus_card, station_card, shared_card                      카드 ①②③
+  bus_dialog, station_dialog, shop_dialog                '자세히' 팝업 (@st.dialog)
+  bus_card, station_card, shop_card                      카드 ①②③
   other_race_courses, same_day_info                        같은 길·같은 날 대회 준비
   show_cards                                               카드 세 개 + 버튼 세 개 (diagnosis.py가 부르는 함수)
 """
@@ -30,6 +30,9 @@ BAND_COUNT = 4               # 버스 규모 단계 수 (사분위수로 4등분
 WALK_M_PER_MIN = 75          # 걷는 속도: 1분에 약 75m (시속 4.5km). 500m ≈ 7분
 # 버스 영향 크기 이름 (지난 대회를 버스 정차 횟수 순으로 4등분한 단계 1~4를 쉬운 말로)
 STAGE_NAMES = ['작음', '보통', '큼', '매우 큼']
+SHOP_NAMES = ['적음', '보통', '많음']   # 주변 상권 단계 (지난 대회를 가게 수 순으로 3등분한 1~3을 쉬운 말로)
+RED = '#e60023'              # 강조 색: 쨍한 빨강 (자세히 팝업의 단계 막대도 같은 색)
+GRAY = '#475569'             # 강조하지 않는 값의 글자 색
 
 
 def no_strike(text):
@@ -76,8 +79,8 @@ def stage_bar(summary, edges, stage):
     for i, row in summary.iterrows():
         number = i + 1
         if number == stage:
-            style = 'background:#c0392b; color:white; font-weight:700'
-            note_style = 'color:#c0392b; font-weight:700'
+            style = f'background:{RED}; color:white; font-weight:700'
+            note_style = f'color:{RED}; font-weight:700'
         else:
             style = 'background:#e2e8f0; color:#475569'
             note_style = 'color:#64748b'
@@ -135,24 +138,43 @@ def station_dialog(info):
     st.caption('거리: 직선거리')
 
 
-@st.dialog('③ 대회별 겹친 길이', width='large')
-def shared_dialog(info):
-    st.caption(info['period'])
-    st.caption(f"비교 코스: {info['event']} ({info['total']:g}km). 지도에는 가장 많이 겹친 교통통제 대회 한 곳만 표시")
-    if info['table'].empty:
-        st.write('0.5km 이상 겹치는 대회 없음')
-    else:
-        table = info['table'][['대회명', '날짜', '언제', '교통통제', '겹친길km']]
-        st.dataframe(table.rename(columns={'언제': '선택일 기준', '겹친길km': '겹친 길이 (km)'}),
-                     hide_index=True, width='stretch')
-    st.caption(f'두 코스가 {impact.OVERLAP_M}m 이내로 가까운 구간의 길이를 합산해 소수 첫째 자리로 반올림. '
-               f'대회별 합계가 {impact.MIN_OVERLAP_KM}km 이상이면 표시')
-
-
 def card_header(title, button_key):
     with st.container(horizontal=True, wrap=False, vertical_alignment='center'):
         st.markdown(f'**{title}**', width='stretch')
         return st.button('자세히', key=button_key, type='tertiary', width='content')   # 글자 길이에 맞춤 (고정 폭이면 '자...'로 잘림)
+
+
+def record_box(label, value, color):
+    """작은 설명 한 줄 + 큰 값 한 줄을 왼쪽 색 띠가 있는 칸에 그린다 (HTML). 아이콘 없이 색과 글자 크기로만 강조."""
+    st.markdown(f"<div style='border-left:4px solid {color}; background:#f8fafc; padding:8px 14px; margin-bottom:10px'>"
+                f"<div style='font-size:0.8rem; color:#6b7280'>{label}</div>"
+                f"<div style='font-size:1.5rem; font-weight:700; color:{color}; line-height:1.4'>{value}</div></div>",
+                unsafe_allow_html=True)
+
+
+def show_past_record(near, past):
+    """이 길을 막았던 교통통제 대회 날 버스가 실제로 어땠는지를 카드 맨 위에 크게 보여준다.
+
+    past: 내 코스 옆 정류장과 겹친 과거 교통통제 대회들의 평소·대회 날 버스 (bus_card에서 고른 표)
+    네 경우: 10% 이상 감소(빨강) / 거의 그대로 / 버스가 적어 판단 어려움 / 같은 길 통제 대회 없음 (뒤 셋은 회색)
+    예측으로 채우지 않는다. 기록이 없으면 없다고 적는다.
+    """
+    if near.empty:
+        return                                             # 정류장이 없으면 아래 막대에 따로 적는다
+    if past.empty:
+        record_box('같은 길에서 열린 교통통제 대회 없음', '버스 영향 측정 불가', GRAY)
+        return
+    label = f'같은 길을 막은 대회 날 버스 · 실제 기록 {len(past)}건'
+    usual = int(past['평소'].sum())
+    today = int(past['대회날'].sum())
+    if not impact.enough_sample(usual):
+        record_box(label, '버스가 적어 판단 어려움', GRAY)
+        return
+    text = ratio_text(today / usual)
+    if text == '거의 그대로':
+        record_box(label, text, GRAY)
+    else:
+        record_box(label, text, RED)                       # 실제로 버스가 줄었던 길: 빨강으로 강조
 
 
 def bus_card(data, near, kind, start_hour, end_hour, bus_period):
@@ -185,10 +207,11 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
 
     with st.container(border=True, key='card_bus'):
         open_details = card_header('① 이 코스가 버스에 미치는 영향', 'details_bus')
+        show_past_record(near, past)                         # 카드의 핵심: 이 길을 막았던 과거 사례 (맨 위, 크게)
         col1, col2, col3 = st.columns(3)
         col1.metric('코스 옆 정류장', f'{len(near)}곳', help=stop_help)
         col2.metric('지나는 버스 노선', f'{len(routes)}개', help=route_help)
-        col3.metric(no_strike(f'버스가 서는 횟수 ({start_hour}~{end_hour}시)'), f'{exposure:,}번', help=count_help)
+        col3.metric('버스가 서는 횟수', f'{exposure:,}번', help=count_help)   # 시간대는 물음표 설명에 있음
         if near.empty:
             st.progress(0, text='코스 옆에 버스 정류장이 없어 버스 영향이 거의 없음')
         else:
@@ -197,12 +220,6 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
             else:
                 where = f'지난 대회 {len(results)}개 중 {rank}번째로 많음'
             st.progress(stage / BAND_COUNT, text=f'버스 영향 **{STAGE_NAMES[stage - 1]}** ({where})')
-            if not past.empty:
-                usual = int(past['평소'].sum())
-                today = int(past['대회날'].sum())
-                if impact.enough_sample(usual):
-                    st.caption(f'이 길에서 교통통제한 대회 날 버스: **{ratio_text(today / usual)}** '
-                               f'({len(past)}건)')
     if open_details:
         bus_dialog({'near': near, 'routes': routes, 'summary': summary, 'edges': edges, 'stage': stage,
                     'bus_period': bus_period})
@@ -294,18 +311,34 @@ def shared_info(data, course, event, skip_id, date):
     return {'title': title, 'period': period, 'event': event, 'total': total, 'best': best, 'sections': sections, 'table': table}
 
 
-def shared_card(info):
-    with st.container(border=True, key='card_shared'):
-        open_details = card_header(info['title'], 'details_shared')
-        best = info['best']
-        if best is None:
-            st.write('다른 날 열린 교통통제 대회 중 겹치는 대회 없음')
-        else:
-            km = best['겹친길km']
-            percent = round(100 * km / info['total'])
-            st.metric(best['대회명'], f'{km:g}km ({percent}%)')
+@st.dialog('③ 코스 주변 상권', width='large')
+def shop_dialog(info):
+    edges = info['edges']
+    st.markdown(f"코스 옆 {impact.SHOP_M}m 안 음식점 **{info['food']:,}곳**, 소매점 **{info['retail']:,}곳**")
+    st.markdown(f'- 적음: {edges[0]:,}곳 미만')
+    st.markdown(no_strike(f'- 보통: {edges[0]:,}~{edges[1]:,}곳'))
+    st.markdown(f'- 많음: {edges[1]:,}곳 이상')
+    st.caption(f"지난 대회 {info['races']}개를 코스 옆 가게 수 순으로 3등분. "
+               '가게: 소상공인시장진흥공단 상가 정보(2026년 9월)의 음식·소매 업종')
+
+
+def shop_card(data, courses):
+    """③ 코스 주변 상권: 코스 옆 100m 음식·소매 가게 수와 3단계(적음·보통·많음).
+    courses: 코스 목록 (기존 대회는 모든 종목, 새 코스는 하나). 버스·지하철 카드와 같은 범위다."""
+    near = impact.shops_near_courses(data['shops'], courses)
+    food = int((near['업종'] == '음식').sum())
+    retail = int((near['업종'] == '소매').sum())
+    edges = impact.shop_edges(data['race_shops'])          # 지난 대회를 3등분한 경계 2개
+    stage = impact.band_number(len(near), edges)           # 1~3
+    with st.container(border=True, key='card_shop'):
+        open_details = card_header('③ 코스 주변 상권', 'details_shop')
+        col1, col2, col3 = st.columns(3)
+        col1.metric('음식점', f'{food:,}곳')
+        col2.metric('소매점', f'{retail:,}곳')
+        col3.metric('주변 상권', SHOP_NAMES[stage - 1])
+        st.progress(stage / len(SHOP_NAMES), text=f'코스 옆 {impact.SHOP_M}m 안 음식·소매 가게 {len(near):,}곳')
     if open_details:
-        shared_dialog(info)
+        shop_dialog({'food': food, 'retail': retail, 'edges': edges, 'races': len(data['race_shops'])})
 
 
 
@@ -319,9 +352,9 @@ def same_day_info(data, near, date, race_id):
     return table, text
 
 
-def show_cards(data, near, course, date, start_hour, end_hour, bus_period, overlap):
-    """카드 세 개를 그린다. 같은 길 비교에는 기존 대회의 가장 긴 종목을 쓴다."""
+def show_cards(data, near, course, date, start_hour, end_hour, bus_period, all_courses):
+    """카드 세 개를 그린다. course: 출발점을 볼 코스, all_courses: 주변 상권을 셀 코스 목록 (기존 대회는 모든 종목)."""
     kind = impact.day_type(date)
     bus_card(data, near, kind, start_hour, end_hour, bus_period)
     station_card(data, near, course[0])
-    shared_card(overlap)
+    shop_card(data, all_courses)

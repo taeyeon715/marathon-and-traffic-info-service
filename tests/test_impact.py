@@ -208,6 +208,29 @@ class StationTests(unittest.TestCase):
         self.assertTrue(pd.isna(table['평소'].tolist()[1]))
 
 
+class ShopTests(unittest.TestCase):
+    def test_nearby_shops_counts_only_inside_limit(self):
+        # 광화문에서 북쪽으로 50m(음식), 150m(소매), 5km(음식) 떨어진 가게 → 100m 기준이면 첫 번째만 남는다
+        shops = pd.DataFrame({'업종': ['음식', '소매', '음식'],
+                              '위도': [COURSE[0][0] + 50 / impact.M_PER_DEG_LAT,
+                                     COURSE[0][0] + 150 / impact.M_PER_DEG_LAT,
+                                     COURSE[0][0] + 5000 / impact.M_PER_DEG_LAT],
+                              '경도': [COURSE[0][1]] * 3})
+        near = impact.nearby_shops(shops, COURSE)
+        self.assertEqual(near['업종'].tolist(), ['음식'])
+        self.assertEqual(len(impact.nearby_shops(shops, COURSE, 200)), 2)    # 200m로 넓히면 두 곳
+        # 같은 코스를 두 번 넣어도(두 종목이 같은 길) 가게는 한 번만 센다
+        self.assertEqual(len(impact.shops_near_courses(shops, [COURSE, COURSE])), 1)
+
+    def test_shop_edges_and_stage(self):
+        race_shops = pd.DataFrame({'가게수': [0, 10, 20, 30, 40, 50, 60]})
+        edges = impact.shop_edges(race_shops)               # 3등분 경계: 1/3 지점 20, 2/3 지점 40
+        self.assertEqual(edges, [20, 40])
+        self.assertEqual(impact.band_number(19, edges), 1)  # 적음
+        self.assertEqual(impact.band_number(20, edges), 2)  # 경계값과 같으면 위 단계 (보통)
+        self.assertEqual(impact.band_number(40, edges), 3)  # 많음
+
+
 class GpxTests(unittest.TestCase):
     def test_read_gpx_with_any_attribute_order(self):
         text = ('<gpx><trk><trkseg><trkpt lon="126.9769" lat="37.5726"></trkpt>'
