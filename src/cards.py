@@ -43,24 +43,18 @@ def ratio_text(ratio):
     return f'{round((1 - ratio) * 100)}% 감소'
 
 
-def stage_bar(summary, edges, stage):
+def stage_bar(edges, stage):
     """막대 하나를 네 칸(작음~매우 큼)으로 나누고 내 칸만 진하게 그린다 (HTML)"""
     cells = []
-    notes = []
-    for i, row in summary.iterrows():
+    for i, name in enumerate(STAGE_NAMES):
         number = i + 1
         if number == stage:
             style = f'background:{RED}; color:white; font-weight:700'
-            note_style = f'color:{RED}; font-weight:700'
         else:
             style = 'background:#e2e8f0; color:#475569'
-            note_style = 'color:#64748b'
         cells.append(f"<div style='flex:1; text-align:center; padding:8px 2px; {style}'>"
-                     f"{STAGE_NAMES[i]}<br><span style='font-size:0.75rem'>{stage_range(number, edges)}</span></div>")
-        notes.append(f"<div style='flex:1; text-align:center; font-size:0.8rem; {note_style}'>"
-                     f"대회 날 {ratio_text(row['대회 날 버스 (중앙값)'])}</div>")
-    return ("<div style='display:flex; gap:2px; border-radius:6px; overflow:hidden'>" + ''.join(cells) + '</div>'
-            "<div style='display:flex; gap:2px; margin-top:4px'>" + ''.join(notes) + '</div>')
+                     f"{name}<br><span style='font-size:0.75rem'>{stage_range(number, edges)}</span></div>")
+    return "<div style='display:flex; gap:2px; border-radius:6px; overflow:hidden'>" + ''.join(cells) + '</div>'
 
 
 @st.dialog('① 이 코스가 버스에 미치는 영향', width='large')
@@ -73,7 +67,7 @@ def bus_dialog(info):
     with st.container(border=True):
         st.markdown(f"**버스 영향 크기: {STAGE_NAMES[info['stage'] - 1]}**")
         st.caption('지난 대회 39개를 버스 정차 횟수 순으로 4등분')
-        st.markdown(stage_bar(info['summary'], info['edges'], info['stage']), unsafe_allow_html=True)
+        st.markdown(stage_bar(info['edges'], info['stage']), unsafe_allow_html=True)
     st.caption(no_strike(f"평소: 대회 없는 같은 요일 날들의 중앙값 (버스 기록 {info['bus_period']})"))
 
 
@@ -151,7 +145,6 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
     stage = impact.band_number(exposure, edges)
     rank = impact.rank_among(exposure, results)
     controlled = set(data['races'].loc[data['races']['교통통제'] == 1, '대회번호'])
-    summary = impact.band_summary(results, controlled)
     # 예전 대회 날 같은 정류장의 실제 기록. 도로를 막지 않은 대회는 '이 길을 막으면 어떻게 되나'에 답이 안 되므로
     # 교통통제 대회(검수 O)의 기록만 쓴다
     past = impact.past_results(near, data['race_stops'])
@@ -185,7 +178,7 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
                 where = f'지난 대회 {len(results)}개 중 {rank}번째로 많음'
             st.progress(stage / len(STAGE_NAMES), text=f'버스 영향 **{STAGE_NAMES[stage - 1]}** ({where})')
     if open_details:
-        bus_dialog({'near': near, 'routes': routes, 'summary': summary, 'edges': edges, 'stage': stage,
+        bus_dialog({'near': near, 'routes': routes, 'edges': edges, 'stage': stage,
                     'bus_period': bus_period})
 
 
