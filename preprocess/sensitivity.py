@@ -1,17 +1,5 @@
-"""거리 기준 민감도 분석: 거리 기준을 바꾸면 '대회 날 ÷ 평소' 비율이 어떻게 달라지나.
-
-    python preprocess/sensitivity.py      (make_data.py를 먼저 실행해 둔다)
-
-세 가지를 같은 방식으로 본다. 비율 1.0 = 평소와 같음.
-    버스   코스에서 100/300/500/1000m 안 정류소의 운영 시간대 운행 횟수    (10/3~11/22 대회)
-    도로   코스에서 100/300/500/1000m 안 조사 지점의 운영 시간대 차량 통행량 (10월 대회)
-    지하철 출발점에서 300/500/800/1000m 안 역의 하루 하차 인원             (10월 대회)
-
-만드는 파일 (data/processed/)
-    sensitivity_bus.csv, sensitivity_road.csv, sensitivity_subway.csv   대회 × 거리별 값
-    sensitivity_summary.csv                                             유형 × 거리별 중앙값
-    sensitivity.png                                                     그래프
-"""
+# 거리 기준 민감도 분석: 거리 기준을 바꾸면 '대회 날 ÷ 평소'가 어떻게 달라지나
+# 실행: python preprocess/sensitivity.py  (make_data.py를 먼저 실행)
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -27,10 +15,7 @@ SAME_START_M = 1000                                  # 출발점이 이 거리 �
 
 
 def race_type(race):
-    """races.csv의 교통통제검수 값(O / X / 찾지 못함)으로 유형을 나눈다.
-
-    '찾지 못함'은 자료를 못 찾았다는 뜻이지 '통제 없음'(X)이 아니므로 따로 센다.
-    """
+    """races.csv의 교통통제검수 값(O / X / 찾지 못함)으로 유형을 나눈다"""
     review = race['교통통제검수']
     if review == 'O':
         return '통제 대상'
@@ -40,10 +25,7 @@ def race_type(race):
 
 
 def analyze_course(races, waypoints, places, id_column, days, base, distances):
-    """대회마다, 거리마다 '대회 날 합 ÷ 평소 합'을 구한다 (버스와 도로가 같이 쓴다).
-
-    days: 날짜 × 곳별 시간대 값,  base: 곳 × 요일구분별 평소 값
-    """
+    """대회마다, 거리마다 '대회 날 합 ÷ 평소 합'을 구한다 (버스와 도로가 같이 쓴다)"""
     last_day = days['날짜'].max()
     rows = []
     for _, race in races.iterrows():
@@ -71,7 +53,7 @@ def analyze_course(races, waypoints, places, id_column, days, base, distances):
 
 
 def analyze_subway(races, stations, subway_days):
-    """대회마다, 거리마다 출발점 근처 역의 '대회 날 하차 ÷ 평소 하차'를 구한다."""
+    """대회마다, 거리마다 출발점 근처 역의 '대회 날 하차 ÷ 평소 하차'를 구한다"""
     last_day = subway_days['날짜'].max()
     has_start = races[races['출발위도'].notna() & (races['처리상태'] != '대회 취소')]
     rows = []
@@ -102,7 +84,7 @@ def analyze_subway(races, stations, subway_days):
 
 
 def summarize(table, name):
-    """유형 × 거리별로 대회 수와 비율의 중앙값·최솟값을 구한다. 근처에 아무것도 없는 대회는 뺀다."""
+    """유형 × 거리별로 대회 수와 비율의 중앙값·최솟값을 구한다. 근처에 아무것도 없는 대회는 뺀다"""
     valid = table[table['비율'].notna()]
     groups = valid.groupby(['유형', '거리m'])
     summary = pd.DataFrame({'대회수': groups['비율'].count(),
@@ -115,7 +97,7 @@ def summarize(table, name):
 
 
 def draw(summary):
-    """분석(버스·도로·지하철)마다 거리별 비율 중앙값을 선으로 그린다."""
+    """분석(버스·도로·지하철)마다 거리별 비율 중앙값을 선으로 그린다"""
     names = ['버스', '도로', '지하철']
     fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
     for ax, name in zip(axes, names):

@@ -1,23 +1,4 @@
-"""코스 진단 탭: 화면 배치와 흐름 (지도는 diagnosis_map.py, 카드·팝업은 cards.py, 계산은 impact.py).
-
-화면 흐름
-  0. 처음 화면: 큰 버튼 두 개 (왼쪽 '기존 대회 코스 진단', 오른쪽 '새로운 코스 올리기')
-     누른 쪽을 st.session_state.diag_mode에 적어 두고, 그 작업 화면을 보여준다.
-  1. 작업 화면 (두 방식 모두 같은 배치, 스크롤 없이 한 화면에)
-       왼쪽: 지도 + 그 아래 날짜·시간·코스 정보와 범례
-       오른쪽(테두리 상자): 대회 이름 → 카드 세 개 (각 제목 옆에 '자세히' 버튼)
-  2. 진단한 코스는 session_state에 남겨, '10~12월 대회 비교' 탭(season.py) 그래프에 ★로 표시한다.
-
-기존 대회는 입력이 대회 하나뿐이다. 날짜·운영 시간은 대회 자료에서 가져오고,
-종목은 고르지 않고 버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준한다 (지난 대회 분석과 같은 방식).
-
-이 파일에서 찾기
-  load_data                       CSV 읽기
-  choose_mode, back_row           처음 화면 큰 버튼 두 개, 작업 화면 맨 위 줄
-  race_hours, race_courses_with_kinds, remember_course   기존 대회 준비, 비교 탭에 넘기기
-  show_existing, show_new         두 작업 화면
-  show_diagnosis                  탭 전체 (app.py가 부르는 함수)
-"""
+# 코스 진단 탭 화면 배치 (지도는 diagnosis_map.py, 카드는 cards.py, 계산은 impact.py)
 import datetime
 
 import pandas as pd
@@ -25,7 +6,7 @@ import streamlit as st
 from streamlit_folium import st_folium
 
 from src import impact
-from src.cards import no_strike, same_day_info, shared_info, show_cards
+from src.cards import no_strike, same_day_info, shared_sections, show_cards
 from src.course_input import pick_race, race_courses, start_click_course, upload_gpx
 from src.diagnosis_map import (MAP_HEIGHT, base_map, course_layer, kinds_of, near_stops_of, other_courses,
                                show_click_map, show_legend)
@@ -81,7 +62,7 @@ def load_data():
 
 
 def period_text(bus_period):
-    """버스 실측 기간을 '9/28~11/22' 모양의 글자로 만든다."""
+    """버스 실측 기간을 '9/28~11/22' 모양의 글자로 만든다"""
     start = bus_period['시작'].iloc[0]                      # '20260928'
     end = bus_period['끝'].iloc[0]
     return f'{int(start[4:6])}/{int(start[6:])}~{int(end[4:6])}/{int(end[6:])}'
@@ -93,7 +74,7 @@ def date_text(date):
 
 
 def choose_mode():
-    """어떤 코스를 진단할지 고른다. 고른 방식을 돌려준다 (아직 안 골랐으면 None)."""
+    """어떤 코스를 진단할지 고른다. 고른 방식을 돌려준다 (아직 안 골랐으면 None)"""
     if 'diag_mode' not in st.session_state:
         st.session_state.diag_mode = None
     if st.session_state.diag_mode is not None:
@@ -115,7 +96,7 @@ def choose_mode():
 
 
 def back_row():
-    """작업 화면 맨 위 줄: 처음으로 버튼 + 오른쪽 칸 (대회 고르기 등을 넣을 자리)을 돌려준다."""
+    """작업 화면 맨 위 줄: 처음으로 버튼 + 오른쪽 칸 (대회 고르기 등을 넣을 자리)을 돌려준다"""
     col1, col2 = st.columns([1, 7], gap='small', vertical_alignment='bottom')
     if col1.button('처음으로', icon=':material/arrow_back:'):
         st.session_state.diag_mode = None
@@ -123,9 +104,9 @@ def back_row():
     return col2
 
 
-# ── 기존 대회 코스 진단 ─────────────────────────────────────────────────
+# 기존 대회 코스 진단
 def race_hours(race):
-    """불러온 대회의 운영 시간 (시작 시, 끝 시)과 설명 글자. 모르면 7~10시로 두고 그렇게 적는다."""
+    """불러온 대회의 운영 시간 (시작 시, 끝 시)과 설명 글자. 모르면 7~10시로 두고 그렇게 적는다"""
     if pd.isna(race['운영시작분']):
         return DEFAULT_HOURS, f'운영 시간 정보 없음 ({DEFAULT_HOURS[0]}~{DEFAULT_HOURS[1]}시로 가정)'
     start_hour, end_hour = impact.operating_hours(int(race['운영시작분']), int(race['운영종료분']))
@@ -146,7 +127,7 @@ def race_courses_with_kinds(waypoints, race_id):
 
 
 def remember_course(data, near, date, start_hour, end_hour):
-    """'10~12월 대회 비교' 탭에서 지금 진단한 코스를 ★로 보여주려고 session_state에 남긴다."""
+    """'10~12월 대회 비교' 탭에서 지금 진단한 코스를 ★로 보여주려고 session_state에 남긴다"""
     exposure = impact.bus_exposure(near, data['bus_base'], impact.day_type(date), start_hour, end_hour)
     st.session_state.my_course = {'near_ids': list(near['정류소ID']), 'exposure': exposure}
 
@@ -178,7 +159,7 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
         if longest is None or impact.course_length_km(courses[event][0]) > impact.course_length_km(courses[longest][0]):
             longest = event
 
-    overlap = shared_info(data, courses[longest][0], longest, race['대회번호'], date)
+    sections = shared_sections(data, courses[longest][0], race['대회번호'], date)
     same_day, shared_text = same_day_info(data, near, date, race['대회번호'])
     with_course = int((same_day['코스'] == '있음').sum()) if not same_day.empty else 0
 
@@ -197,8 +178,8 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
         others = other_courses(races, data['waypoints'], date, race['대회번호'])
     with left:
         st_folium(base_map(others, all_points), height=MAP_HEIGHT, use_container_width=True,
-                  key='diagnosis_map', returned_objects=[],              # 클릭해도 앱을 다시 실행하지 않음
-                  feature_group_to_add=course_layer(courses, near, overlap['sections']))
+                  key='diagnosis_map', returned_objects=[],
+                  feature_group_to_add=course_layer(courses, near, sections))
         # 기존 대회는 코스 길이를 보여주지 않는다 (좌표를 직선으로 이어 공식 거리와 다를 수 있고,
         # 여기서 보려는 것은 길이가 아니라 코스 근처 정류장과 버스 영향이라서). 종목 이름만 적는다
         events = list(courses.keys())
@@ -209,12 +190,12 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
                               f':material/schedule: **{hours_text}**  \n'
                               f':material/location_on: {race["대회장소"]} &nbsp; :material/traffic: {control}  \n'
                               f':material/route: {", ".join(events)} (버스·지하철·상권은 전체 종목, 겹친 구간은 {longest} 기준)'))
-        show_legend(with_others=bool(others), sections=overlap['sections'])
+        show_legend(with_others=bool(others), sections=sections)
 
     remember_course(data, near, date, start_hour, end_hour)
 
 
-# ── 새로운 코스 올리기 ──────────────────────────────────────────────────
+# 새로운 코스 올리기
 def show_new(data, bus_period):
     with back_row():
         col1, col2, col3 = st.columns([1.4, 1, 1.4], vertical_alignment='bottom')
@@ -227,17 +208,17 @@ def show_new(data, bus_period):
     with left:
         if method == METHOD_GPX:
             course = upload_gpx()
-            overlap = shared_info(data, course, '새 코스', 'new', date)
+            sections = shared_sections(data, course, 'new', date)
             courses = {'내 코스': (course, kinds_of(course))}
             near = near_stops_of(data['stops'], courses)
             st_folium(base_map([], course), height=MAP_HEIGHT, use_container_width=True,
-                      key='gpx_map', returned_objects=[], feature_group_to_add=course_layer(courses, near, overlap['sections']))
+                      key='gpx_map', returned_objects=[], feature_group_to_add=course_layer(courses, near, sections))
             if len(course) >= 2:
                 st.markdown(f':material/route: 코스 길이 **{impact.course_length_km(course)} km**')
-            show_legend(with_turn=False, sections=overlap['sections'])
+            show_legend(with_turn=False, sections=sections)
         else:
-            overlap = shared_info(data, st.session_state.diagnosed_course, '새 코스', 'new', date)
-            show_click_map(data['stops'], overlap['sections'])
+            sections = shared_sections(data, st.session_state.diagnosed_course, 'new', date)
+            show_click_map(data['stops'], sections)
             course = st.session_state.diagnosed_course      # 결과는 '진단하기'를 누른 코스로
             courses = {'내 코스': (course, kinds_of(course))}
             near = near_stops_of(data['stops'], courses)
@@ -268,7 +249,7 @@ def show_new(data, bus_period):
     remember_course(data, near, date, start_hour, end_hour)
 
 
-# ── 탭 전체 ────────────────────────────────────────────────────────────
+# 탭 전체
 def show_diagnosis():
     data = load_data()
     start_click_course()

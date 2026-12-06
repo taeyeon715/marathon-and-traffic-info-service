@@ -1,15 +1,4 @@
-"""'10~12월 대회 비교' 탭.
-
-코스 진단 카드 ①②와 같은 계산을 수집한 대회 전체에 적용하고,
-코스 진단 탭에서 진단한 코스가 있으면 그 위치를 ★로 함께 보여준다.
-계산은 impact.py에 있고 이 파일은 화면만 그린다.
-
-이 파일에서 찾기
-  show_findings   한 줄 해석 세 개
-  draw_chart      산점도 (가로: 평소 버스 정차 횟수, 세로: 지하철역 근처 정류소 비율, ★ 내 코스)
-  show_table      대회별 표
-  show_season     탭 전체 (app.py가 부르는 함수)
-"""
+# 10~12월 대회 비교 탭: 카드 ①②와 같은 계산을 지난 대회 전체에 적용, 진단한 코스는 ★
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
@@ -29,7 +18,7 @@ LABEL_OFFSETS = [(6, 8), (6, -14)]
 
 
 def kind_share(data, table, kind):
-    """검수 결과가 kind인 대회들의 코스 근처 정류소(중복 없이) 수와 그중 역 근처 비율(%)."""
+    """검수 결과가 kind인 대회들의 코스 근처 정류소(중복 없이) 수와 그중 역 근처 비율(%)"""
     race_ids = set(table.loc[table['교통통제검수'] == kind, '대회번호'])
     race_stops = data['race_stops']
     stop_ids = set(race_stops.loc[race_stops['대회번호'].isin(race_ids), '정류소ID'])
@@ -39,7 +28,7 @@ def kind_share(data, table, kind):
 
 
 def show_findings(data, table, seoul_share):
-    """전체 결과를 세 줄로 해석한다. 숫자는 모두 표에서 계산한다."""
+    """전체 결과를 세 줄로 해석한다. 숫자는 모두 표에서 계산한다"""
     results = impact.race_results(data['race_stops'])       # 버스 실측이 있는 대회
     dropped = results[results['비율'] <= impact.DROP_RATIO]
     controlled_ids = set(table.loc[table['교통통제검수'] == 'O', '대회번호'])
@@ -64,7 +53,7 @@ def show_findings(data, table, seoul_share):
 
 
 def draw_chart(table, edges, seoul_share, exposure, near):
-    """대회마다 점 하나: 가로 = 평소 버스 정차 횟수, 세로 = 지하철역 근처 정류소 비율. 내 코스는 ★."""
+    """대회마다 점 하나: 가로 = 평소 버스 정차 횟수, 세로 = 지하철역 근처 정류소 비율. 내 코스는 ★"""
     shown = table[(table['평소'] > 0) & (table['정류소'] >= impact.MIN_STOPS)]
     fig, ax = plt.subplots(figsize=(9, 4.6))
     for kind in KIND_NAMES:
@@ -90,7 +79,7 @@ def draw_chart(table, edges, seoul_share, exposure, near):
 
 
 def drop_text(usual, today):
-    """표의 '대회 날 감소' 칸에 넣을 글자."""
+    """표의 '대회 날 감소' 칸에 넣을 글자"""
     if pd.isna(usual):
         return '실측 없음'
     if not impact.enough_sample(usual):
@@ -99,7 +88,7 @@ def drop_text(usual, today):
 
 
 def show_table(table):
-    """대회별 값을 표로 보여준다."""
+    """대회별 값을 표로 보여준다"""
     view = pd.DataFrame({'날짜': table['날짜'], '대회명': table['대회명'], '교통통제': table['교통통제검수'],
                          '근처 정류소': table['정류소'], '역 근처 정류소': table['역근처'],
                          '평소 버스': table['평소'], '대회 날 버스': table['대회날']})
@@ -111,7 +100,7 @@ def show_table(table):
 
 
 def show_season(data, near=None, exposure=0):
-    """탭 전체. near: 코스 진단 탭에서 진단한 코스 근처 정류소 (없으면 None), exposure: 그 코스의 평소 버스 정차 횟수."""
+    """탭 전체. near: 코스 진단 탭에서 진단한 코스 근처 정류소 (없으면 None), exposure: 그 코스의 평소 버스 정차 횟수"""
     if near is None:
         near = data['stops'].iloc[0:0]
     table = impact.season_table(data['race_stops'], data['stops'], data['races'])

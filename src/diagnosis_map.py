@@ -1,24 +1,5 @@
-"""코스 진단 탭의 지도 (화면 코드는 diagnosis.py, 카드는 cards.py).
-
-지도 모양은 '대회 둘러보기' 탭 지도(course_map.py)와 같다: 파랑 선, 초록 출발, 빨강 반환, 보라 도착.
-
-지도를 두 층으로 나눠 그린다
-  바탕 지도(base_map): 지도 자체 + (스위치를 켜면) 그날 다른 대회 코스. 점을 찍는 동안 바뀌지 않는다.
-  내 코스 층(course_layer): 내 코스 선·점 + 코스 옆 정류장. st_folium의 feature_group_to_add로 넘긴다.
-  바탕 지도가 그대로면 지도를 새로 만들지 않고 이 층만 바꿔 끼워서, 보던 위치·확대가 유지된다.
-
-지도에 직접 찍기 (show_click_map)
-  @st.fragment: 이 함수 안쪽만 다시 실행된다. 처음 진단하기 전에는 점을 찍어도 지도 부분만 다시 그린다.
-  '진단하기'를 누른 뒤에는 점을 바꿀 때마다 앱 전체를 다시 실행해서 오른쪽 결과도 바로 바뀐다.
-
-이 파일에서 찾기
-  point_style, kinds_of          점 색·크기, 점 구분(출발·경유·도착)
-  other_courses                  그날 다른 대회 코스 모으기
-  fit_to, base_map, course_layer 지도 그리기 (바탕 / 내 코스 층)
-  show_legend                    지도 아래 범례
-  near_stops_of                  코스 옆 100m 정류장
-  show_click_map                 지도에 직접 찍기
-"""
+# 코스 진단 탭의 지도
+# 바탕 지도와 내 코스 층을 따로 그려서, 점을 찍어도 보던 위치·확대가 유지된다
 import folium
 import pandas as pd
 import streamlit as st
@@ -43,7 +24,7 @@ OTHER_COLORS = ['#e6007e', '#008a00', '#ff6a00', '#8e00c9', '#00a3a3', '#7a4a00'
 
 
 def point_style(kind):
-    """경유지 구분(출발·반환·도착·경유) → (색, 크기). 대회 둘러보기 지도와 같은 규칙."""
+    """경유지 구분(출발·반환·도착·경유) → (색, 크기). 대회 둘러보기 지도와 같은 규칙"""
     if '출발' in kind:
         return START_COLOR, 9
     if '도착' in kind:
@@ -54,7 +35,7 @@ def point_style(kind):
 
 
 def kinds_of(course):
-    """구분 정보가 없는 코스(지도에 찍은 코스·GPX): 첫 점 출발, 마지막 점 도착, 나머지 경유."""
+    """구분 정보가 없는 코스(지도에 찍은 코스·GPX): 첫 점 출발, 마지막 점 도착, 나머지 경유"""
     kinds = []
     for i in range(len(course)):
         if i == 0:
@@ -67,7 +48,7 @@ def kinds_of(course):
 
 
 def other_courses(races, waypoints, date, skip_id):
-    """그날 열리는 다른 대회의 코스를 종목별로 모은다. 색을 차례로 붙인다."""
+    """그날 열리는 다른 대회의 코스를 종목별로 모은다. 색을 차례로 붙인다"""
     today = races[(races['날짜'] == str(date)) & (races['대회번호'] != skip_id)]
     result = []
     for _, race in today.iterrows():
@@ -81,7 +62,7 @@ def other_courses(races, waypoints, date, skip_id):
 
 
 def fit_to(m, points):
-    """점들이 모두 한 화면에 들어오도록 지도 범위를 맞춘다."""
+    """점들이 모두 한 화면에 들어오도록 지도 범위를 맞춘다"""
     if len(points) < 2:
         return
     lats = []
@@ -93,10 +74,7 @@ def fit_to(m, points):
 
 
 def base_map(others, fit_points):
-    """바탕 지도 + 그날 다른 대회 코스(점선).
-
-    fit_points: 지도 범위를 맞출 점들 (지도에 직접 찍는 중이면 [] → 범위가 바뀌지 않아 지도가 튀지 않음)
-    """
+    """바탕 지도 + 그날 다른 대회 코스(점선)"""
     center = SEOUL
     if fit_points:
         center = fit_points[0]
@@ -112,11 +90,7 @@ def base_map(others, fit_points):
 
 
 def course_layer(courses, near, sections=()):
-    """내 코스와 코스 근처 정류소를 '겹쳐 그리는 층' 하나에 담는다.
-
-    courses: {'이름': (좌표 리스트, 구분 리스트)} — 기존 대회는 종목마다 하나, 새 코스는 하나
-    바탕 지도와 따로 두면, 점을 찍을 때 지도 전체를 다시 만들지 않고 이 층만 바꿔 그릴 수 있다.
-    """
+    """내 코스와 코스 근처 정류소를 '겹쳐 그리는 층' 하나에 담는다"""
     layer = folium.FeatureGroup(name='내 코스')
     for _, row in near.iterrows():                         # 정류소를 먼저 그려야 코스 선 아래에 깔린다
         folium.CircleMarker((row['위도'], row['경도']), radius=4, color=STOP_COLOR, weight=1, fill=True,
@@ -137,7 +111,7 @@ def course_layer(courses, near, sections=()):
 
 
 def show_legend(with_turn=True, with_others=False, sections=()):
-    """지도 아래 범례: 왼쪽에 실제 모양(선·점), 오른쪽에 뜻. 한 줄에 하나씩."""
+    """지도 아래 범례: 왼쪽에 실제 모양(선·점), 오른쪽에 뜻. 한 줄에 하나씩"""
     def line(color, dashed=False):
         style = 'dashed' if dashed else 'solid'
         return f"<span style='display:inline-block; width:26px; border-top:4px {style} {color}; margin-right:8px; vertical-align:middle'></span>"
@@ -160,7 +134,7 @@ def show_legend(with_turn=True, with_others=False, sections=()):
 
 
 def near_stops_of(stops, courses):
-    """여러 코스 중 하나라도 100m 안에 있는 정류소 (정류소마다 가장 가까운 거리)."""
+    """여러 코스 중 하나라도 100m 안에 있는 정류소 (정류소마다 가장 가까운 거리)"""
     parts = []
     for course, kinds in courses.values():
         if len(course) >= 2:
@@ -173,11 +147,7 @@ def near_stops_of(stops, courses):
 
 @st.fragment
 def show_click_map(stops, sections):
-    """지도에 직접 찍기 (이 함수 안쪽만 다시 실행되는 @st.fragment).
-
-    진단 전: 점을 바꾸면 지도 부분만 다시 그린다.
-    진단 후: 점을 바꾸면 진단한 코스도 같이 바꾸고 앱 전체를 다시 실행해 오른쪽 결과를 바로 고친다.
-    """
+    """지도에 직접 찍기 (이 함수 안쪽만 다시 실행되는 @st.fragment)"""
     course = st.session_state.click_course
     courses = {'내 코스': (course, kinds_of(course))}
     near = near_stops_of(stops, courses)
