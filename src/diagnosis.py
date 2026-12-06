@@ -196,16 +196,16 @@ def show_existing(data, measured_ids, near_stop_ids, bus_period):
         st_folium(base_map(others, all_points), height=MAP_HEIGHT, use_container_width=True,
                   key='diagnosis_map', returned_objects=[],              # 클릭해도 앱을 다시 실행하지 않음
                   feature_group_to_add=course_layer(courses, near, overlap['sections']))
-        lengths = []
-        for event, (course, kinds) in courses.items():
-            lengths.append(f'{event} {impact.course_length_km(course)}km')
+        # 기존 대회는 코스 길이를 보여주지 않는다 (좌표를 직선으로 이어 공식 거리와 다를 수 있고,
+        # 여기서 보려는 것은 길이가 아니라 코스 근처 정류장과 버스 영향이라서). 종목 이름만 적는다
+        events = list(courses.keys())
         control = impact.control_label(race['교통통제'], race['운영시간근거'], race['교통통제검수'])
         if control == '공식 통제 시간':
             control = '교통통제 대상'                       # 시간 쪽에 이미 '공식 통제 시간'이라고 적혀 있음
         st.markdown(no_strike(f':material/calendar_today: **{date_text(date)}** &nbsp; '
                               f':material/schedule: **{hours_text}**  \n'
                               f':material/location_on: {race["대회장소"]} &nbsp; :material/traffic: {control}  \n'
-                              f':material/route: {", ".join(lengths)} (버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준)'))
+                              f':material/route: {", ".join(events)} (버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준)'))
         show_legend(with_others=bool(others), sections=overlap['sections'])
 
     remember_course(data, near, date, start_hour, end_hour)

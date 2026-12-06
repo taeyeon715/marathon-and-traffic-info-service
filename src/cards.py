@@ -3,7 +3,7 @@
   ① 이 코스가 버스에 미치는 영향   bus_card, bus_dialog
        코스 옆 100m 정류장에 대회 시간 동안 평소 버스가 서는 횟수.
        지난 대회 39개를 이 횟수로 4등분해 영향 크기를 작음·보통·큼·매우 큼으로 표시 (사분위수, 가중치 없음).
-       예전 대회 날 같은 정류장의 실제 버스 감소도 함께 (실제 기록).
+       이 길에서 교통통제한 예전 대회 날 같은 정류장의 실제 버스 감소도 함께 (실제 기록).
   ② 500m 내 버스 대신 이용할 수 있는 지하철   station_card, station_dialog
        코스 옆 정류장 중 걸어서 7분(500m) 안에 지하철역이 있는 곳의 수와 비율.
   ③ 교통통제 대회와 겹친 구간   shared_card, shared_dialog
@@ -14,7 +14,7 @@
 
 이 파일에서 찾기
   no_strike, lines, stage_range, ratio_text, short_date   글자 만들기 도우미
-  stage_bar, past_lines                                    팝업 안 그림·목록
+  stage_bar                                                팝업 안 그림
   bus_dialog, station_dialog, shared_dialog                '자세히' 팝업 (@st.dialog)
   bus_card, station_card, shared_card                      카드 ①②③
   other_race_courses, same_day_info                        같은 길·같은 날 대회 준비
@@ -57,10 +57,10 @@ def stage_range(stage, edges):
 
 def ratio_text(ratio):
     """대회 날 ÷ 평소 → '거의 그대로', '29% 감소' 같은 쉬운 말."""
-    drop = round((1 - ratio) * 100)
-    if drop < 5:
+    # 대회가 없던 날에도 0.94~1.05배는 흔들리므로, 평소의 0.9배 이하(10% 이상 감소)일 때만 줄었다고 쓴다
+    if ratio > impact.DROP_RATIO:
         return '거의 그대로'
-    return f'{drop}% 감소'
+    return f'{round((1 - ratio) * 100)}% 감소'
 
 
 def short_date(day):
@@ -89,21 +89,6 @@ def stage_bar(summary, edges, stage):
             "<div style='display:flex; gap:2px; margin-top:4px'>" + ''.join(notes) + '</div>')
 
 
-def past_lines(past):
-    """예전 대회 날 실제 버스 기록을 대회마다 한 줄로."""
-    items = []
-    for _, row in past.iterrows():
-        usual = int(round(row['평소']))
-        today = int(round(row['대회날']))
-        if impact.enough_sample(usual) and usual > 0:
-            change = ratio_text(today / usual)
-        else:
-            change = '판단 어려움 (버스 적음)'
-        items.append(f"- **{short_date(row['날짜'])} {row['대회명']}**: 정류장 {row['겹친정류소수']}곳, "
-                     f"{usual:,}번 → {today:,}번 (**{change}**)")
-    return '\n'.join(items)
-
-
 @st.dialog('① 이 코스가 버스에 미치는 영향', width='large')
 def bus_dialog(info):
     """info: bus_card가 계산한 값 묶음 (딕셔너리)"""
@@ -115,31 +100,7 @@ def bus_dialog(info):
         st.markdown(f"**버스 영향 크기: {STAGE_NAMES[info['stage'] - 1]}**")
         st.caption('지난 대회 39개를 버스 정차 횟수 순으로 4등분')
         st.markdown(stage_bar(info['summary'], info['edges'], info['stage']), unsafe_allow_html=True)
-
-    with st.container(border=True):
-        st.markdown('**예전 대회 날, 같은 정류장의 버스** (실제 기록)')
-        if info['past'].empty:
-            st.markdown('기록 없음')
-        else:
-            st.markdown(past_lines(info['past']))
-            st.caption(f'평소 {impact.SMALL_SAMPLE}번 미만은 판단하지 않음')
-
-    routes_col, districts_col = st.columns(2)
-    with routes_col.container(border=True):
-        st.markdown('**많이 걸치는 노선** (괄호: 지나는 코스 옆 정류장 수)')
-        top = []
-        for _, row in routes.head(12).iterrows():
-            top.append(f"{row['노선명']} ({row['코스 근처 정류소 수']})")
-        st.markdown(', '.join(top) + (f' 외 {len(routes) - 12}개' if len(routes) > 12 else ''))
-    with districts_col.container(border=True):
-        st.markdown('**정류장이 많은 구**')
-        st.markdown(', '.join(f'{gu} {n}곳' for gu, n in near['자치구'].value_counts().items()))
-
-    with st.expander('전체 목록 표'):
-        st.dataframe(routes.rename(columns={'코스 근처 정류소 수': '코스 옆 정류장 수'}),
-                     hide_index=True, width='stretch', height=220)
-        st.dataframe(near[['정류소명', '자치구', '거리m']].rename(columns={'정류소명': '정류장', '거리m': '코스까지(m)'})
-                     .round({'코스까지(m)': 0}), hide_index=True, width='stretch', height=220)
+    # 노선·정류장 목록은 카드 ①의 물음표 설명에, 예전 대회 기록은 카드 ①의 한 줄에 있다
     st.caption(no_strike(f"평소: 대회 없는 같은 요일 날들의 중앙값 (버스 기록 {info['bus_period']})"))
 
 
@@ -191,7 +152,7 @@ def shared_dialog(info):
 def card_header(title, button_key):
     with st.container(horizontal=True, wrap=False, vertical_alignment='center'):
         st.markdown(f'**{title}**', width='stretch')
-        return st.button('자세히', key=button_key, type='tertiary', width=64)
+        return st.button('자세히', key=button_key, type='tertiary', width='content')   # 글자 길이에 맞춤 (고정 폭이면 '자...'로 잘림)
 
 
 def bus_card(data, near, kind, start_hour, end_hour, bus_period):
@@ -205,7 +166,10 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
     rank = impact.rank_among(exposure, results)
     controlled = set(data['races'].loc[data['races']['교통통제'] == 1, '대회번호'])
     summary = impact.band_summary(results, controlled)
-    past = impact.past_results(near, data['race_stops'])   # 예전 대회 날 같은 정류장의 실제 기록
+    # 예전 대회 날 같은 정류장의 실제 기록. 도로를 막지 않은 대회는 '이 길을 막으면 어떻게 되나'에 답이 안 되므로
+    # 교통통제 대회(검수 O)의 기록만 쓴다
+    past = impact.past_results(near, data['race_stops'])
+    past = past[past['대회번호'].isin(controlled)]
 
     # 물음표에 올리면 나오는 설명 (자세히 보기 내용을 짧게)
     stop_items = []
@@ -237,11 +201,11 @@ def bus_card(data, near, kind, start_hour, end_hour, bus_period):
                 usual = int(past['평소'].sum())
                 today = int(past['대회날'].sum())
                 if impact.enough_sample(usual):
-                    st.caption(f'예전 대회 날 같은 정류장 버스: {usual:,}번 → {today:,}번, '
-                               f'**{ratio_text(today / usual)}** (실제 기록 {len(past)}건)')
+                    st.caption(f'이 길에서 교통통제한 대회 날 버스: **{ratio_text(today / usual)}** '
+                               f'({len(past)}건)')
     if open_details:
         bus_dialog({'near': near, 'routes': routes, 'summary': summary, 'edges': edges, 'stage': stage,
-                    'past': past, 'bus_period': bus_period})
+                    'bus_period': bus_period})
 
 
 def station_card(data, near, start_point):
@@ -268,7 +232,10 @@ def station_card(data, near, start_point):
         else:
             count, share = impact.station_share(near)
             col1.metric(label, f'{len(near)}곳 중 {count}곳', help=help_text)
-            if count == len(near):
+            if not impact.enough_stops(len(near)):
+                # 정류장이 적으면 한두 곳 차이로 0%·100%가 되므로 비율을 내지 않는다 (impact.MIN_STOPS)
+                col2.progress(0, text=f'정류장 {impact.MIN_STOPS}곳 미만은 비율을 내지 않음 (서울 평균 {seoul_share}%)')
+            elif count == len(near):
                 col2.progress(1.0, text=f'모든 정류장에서 지하철로 갈아탈 수 있음 (서울 평균 {seoul_share}%)')
             else:
                 col2.progress(share / 100, text=f'정류장 {share}%에서 지하철로 갈아탈 수 있음 (서울 평균 {seoul_share}%)')
@@ -337,7 +304,6 @@ def shared_card(info):
             km = best['겹친길km']
             percent = round(100 * km / info['total'])
             st.metric(best['대회명'], f'{km:g}km ({percent}%)')
-        st.caption(f"내 코스 {info['total']:g}km. {info['period']}.")
     if open_details:
         shared_dialog(info)
 
