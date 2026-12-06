@@ -1,13 +1,14 @@
-"""코스 진단 탭 맨 아래 섹션: 2026년 10~12월 마라톤 진단 결과.
+"""'10~12월 대회 비교' 탭.
 
-카드 ①②③과 같은 계산을 수집한 대회 전체에 적용해서, 내 코스가 그 사이 어디쯤인지 보여준다.
+코스 진단 카드 ①②와 같은 계산을 수집한 대회 전체에 적용하고,
+코스 진단 탭에서 진단한 코스가 있으면 그 위치를 ★로 함께 보여준다.
 계산은 impact.py에 있고 이 파일은 화면만 그린다.
 
 이 파일에서 찾기
   show_findings   한 줄 해석 세 개
   draw_chart      산점도 (가로: 평소 버스 정차 횟수, 세로: 지하철역 근처 정류소 비율, ★ 내 코스)
   show_table      대회별 표
-  show_season     섹션 전체 (diagnosis.py가 부르는 함수)
+  show_season     탭 전체 (app.py가 부르는 함수)
 """
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -15,13 +16,16 @@ import streamlit as st
 
 from src import impact
 
-plt.rcParams['font.family'] = 'Malgun Gothic'        # 윈도 한글 글꼴
+# 한글 글꼴: 윈도(맑은 고딕) → 맥(애플고딕) → 리눅스(나눔·노토) 순서로 있는 것을 쓴다
+plt.rcParams['font.family'] = ['Malgun Gothic', 'AppleGothic', 'NanumGothic', 'Noto Sans CJK KR']
 plt.rcParams['axes.unicode_minus'] = False
 
 # 교통통제 검수 결과별 이름과 점 색 ('찾지 못함'은 '통제 없음'이 아니라서 따로 둔다)
 KIND_NAMES = {'O': '교통통제 대회', 'X': '통제 없는 대회', '찾지 못함': '통제 정보 찾지 못함'}
 KIND_COLORS = {'O': '#d00000', 'X': '#0047ff', '찾지 못함': '#6b7280'}
 NAME_LENGTH = 9                                      # 그래프 점 옆에 적는 대회명 글자 수
+# 이름을 다 적으면 겹쳐서 읽을 수 없다. 버스 규모 4단계(상위 25%) 대회만 이름을 적고, 위·아래로 번갈아 놓는다
+LABEL_OFFSETS = [(6, 8), (6, -14)]
 
 
 def kind_share(data, table, kind):
@@ -45,8 +49,9 @@ def show_findings(data, table, seoul_share):
 
     o_stops, o_share = kind_share(data, table, 'O')
     x_stops, x_share = kind_share(data, table, 'X')
-    st.markdown(f'- 교통통제 대회 코스 근처 정류소 {o_stops}곳 중 **{o_share}%**가 지하철역 '
-                f'{impact.STATION_WALK_M}m 안 (통제 없는 대회 {x_stops}곳 중 {x_share}%, 서울 전체 {seoul_share}%)')
+    # '**86%**가'처럼 % 뒤에 바로 글자가 오면 굵은 글씨가 깨져서, 숫자를 문장 끝에 둔다
+    st.markdown(f'- 교통통제 대회 코스 근처 정류소 {o_stops}곳 중 지하철역 {impact.STATION_WALK_M}m 안: '
+                f'**{o_share}%** (통제 없는 대회 {x_stops}곳 중 {x_share}%, 서울 전체 {seoul_share}%)')
 
     # 정류소가 충분한 대회 중 대신 탈 지하철이 서울 평균보다 적은 대회
     enough = table[table['정류소'] >= impact.MIN_STOPS]
@@ -61,13 +66,14 @@ def show_findings(data, table, seoul_share):
 def draw_chart(table, edges, seoul_share, exposure, near):
     """대회마다 점 하나: 가로 = 평소 버스 정차 횟수, 세로 = 지하철역 근처 정류소 비율. 내 코스는 ★."""
     shown = table[(table['평소'] > 0) & (table['정류소'] >= impact.MIN_STOPS)]
-    fig, ax = plt.subplots(figsize=(10, 4.2))
+    fig, ax = plt.subplots(figsize=(9, 4.6))
     for kind in KIND_NAMES:
         part = shown[shown['교통통제검수'] == kind]
         ax.scatter(part['평소'], part['역근처비율'], color=KIND_COLORS[kind], label=KIND_NAMES[kind], s=70)
-    for _, row in shown.iterrows():
+    big = shown[shown['평소'] >= edges[-1]].sort_values('평소')       # 4단계 대회만 이름 표시
+    for i, (_, row) in enumerate(big.iterrows()):
         ax.annotate(row['대회명'][:NAME_LENGTH], (row['평소'], row['역근처비율']), fontsize=8,
-                    xytext=(5, 4), textcoords='offset points')
+                    xytext=LABEL_OFFSETS[i % len(LABEL_OFFSETS)], textcoords='offset points')
     if impact.enough_stops(len(near)) and exposure > 0:
         count, share = impact.station_share(near)
         ax.scatter([exposure], [share], color='black', marker='*', s=500, label='내 코스')
@@ -75,7 +81,7 @@ def draw_chart(table, edges, seoul_share, exposure, near):
         ax.axvline(edge, color='gray', linestyle=':')
     ax.axhline(seoul_share, color='gray', linestyle='--')  # 서울 전체 정류소의 비율
     ax.set_xscale('log')                                 # 대회마다 수십 회~수만 회라 로그 눈금
-    ax.set_xlabel('평소 버스 정차 횟수 (회, 세로 점선: 단계 경계)')
+    ax.set_xlabel('평소 버스 정차 횟수 (회, 로그 눈금)')
     ax.set_ylabel(f'지하철역 {impact.STATION_WALK_M}m 안 정류소 (%)')
     ax.set_ylim(-5, 105)
     ax.legend(fontsize=9, loc='upper left', markerscale=0.6)
@@ -104,18 +110,24 @@ def show_table(table):
     st.dataframe(view, hide_index=True, width='stretch')
 
 
-def show_season(data, near, exposure):
-    """섹션 전체. near: 내 코스 근처 정류소, exposure: 내 코스의 평소 버스 정차 횟수."""
+def show_season(data, near=None, exposure=0):
+    """탭 전체. near: 코스 진단 탭에서 진단한 코스 근처 정류소 (없으면 None), exposure: 그 코스의 평소 버스 정차 횟수."""
+    if near is None:
+        near = data['stops'].iloc[0:0]
     table = impact.season_table(data['race_stops'], data['stops'], data['races'])
     edges = impact.band_edges(impact.race_results(data['race_stops']))
     seoul_count, seoul_share = impact.station_share(data['stops'])
 
-    st.divider()
-    st.markdown('#### 2026년 10~12월 마라톤 진단 결과')
-    st.caption(f'코스 근처에 정류소가 있는 대회 {len(table)}개에 위 카드와 같은 계산을 적용함')
-    show_findings(data, table, seoul_share)
-    st.pyplot(draw_chart(table, edges, seoul_share, exposure, near))
-    st.caption(f'오른쪽 아래일수록 버스는 많고 대신 탈 지하철은 적은 코스임. 가로 점선은 서울 전체 {seoul_share}%. '
-               f'버스 실측이 있고 정류소 {impact.MIN_STOPS}곳 이상인 대회만 그림')
-    with st.expander('대회별 표', expanded=True):
-        show_table(table)
+    with st.container(border=True):
+        st.markdown('#### 10~12월 대회와 비교')
+        st.caption(f'지난 대회 {len(table)}개에 코스 진단 카드 ①②와 같은 계산 적용. ★: 코스 진단 탭에서 진단한 코스')
+        col1, col2 = st.columns([1.6, 1], gap='large')
+        with col1:
+            st.pyplot(draw_chart(table, edges, seoul_share, exposure, near))
+            st.caption(f'오른쪽 아래일수록 버스는 많고 대신 탈 지하철은 적은 코스. 가로 점선은 서울 평균 {seoul_share}%, '
+                       f'세로 점선은 버스 단계 경계. 이름은 4단계 대회만 적음')
+        with col2:
+            st.markdown('**지난 대회에서 나온 결과**')
+            show_findings(data, table, seoul_share)
+        with st.expander('대회별 표'):
+            show_table(table)

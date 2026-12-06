@@ -10,6 +10,8 @@
   3. 운영 시간 추정   출발 시각 + 제한시간, 교통통제 구분     (입력 칸)
   4. 과거 대회와 비교 버스 단계(1~4), 대회 날 감소율          (카드 ①③)
   5. 대신 탈 지하철   정류소에서 역까지 거리, 역 근처 비율    (카드 ②, 10~12월 전체 결과)
+  6. 같은 날 대회     그날 열리는 다른 대회와 겹치는 정류소   (진단 결과 위 한 줄)
+  7. 같은 길 대회     코스 좌표끼리 비교해 겹친 길이(km)      (카드 ③)
 """
 import numpy as np
 import pandas as pd
@@ -18,7 +20,7 @@ import pandas as pd
 M_PER_DEG_LAT = 110540   # 위도 1도 ≈ 110.5 km
 M_PER_DEG_LON = 88290    # 경도 1도 ≈ 111.3 km × cos(37.55°) → 서울 위도에서 약 88.3 km
 # 정류소 거리는 민감도 분석(preprocess/sensitivity.py)으로 정했다
-BUFFER_M = 100           # 코스 근처 정류소: 통제 대회 버스 비율이 100m 0.69 → 300m 0.74 → 1km 0.94로 옅어져 가장 좁은 값
+BUFFER_M = 100           # 코스 근처 정류소: 통제 대회 버스 비율이 100m 0.69 → 300m 0.74 → 500m 0.79 → 1km 0.94로 옅어져 가장 좁은 값
 FIRST_HOUR = 5           # 버스 기준값 표의 첫 시간대 (05시: 첫차 무렵)
 LAST_HOUR = 16           # 버스 기준값 표의 마지막 시간대 (16시: 풀코스 통제가 오후까지 이어져서)
 
@@ -35,6 +37,10 @@ STATION_WALK_M = 500
 # 근처 정류소가 이보다 적으면 비율 대신 개수로 보여준다.
 # 서울 평균(52%)인 곳이라도 우연히 0%나 100%가 나올 확률: 3곳 25%, 5곳 6%, 10곳 0.2% (0.52ⁿ + 0.48ⁿ)
 MIN_STOPS = 10
+# 같은 길 대회: 코스 좌표끼리 직접 비교한다 (버스 정류장을 거치지 않음)
+OVERLAP_STEP_M = 50      # 내 코스를 이 간격의 점으로 나눠서 하나씩 본다 (점 하나 = 길 50m)
+OVERLAP_M = 30           # 다른 대회 코스 선과 이 거리 안이면 같은 길 (왕복 8차로 도로 폭 ≈ 30m, 손으로 찍은 좌표 오차 감안)
+MIN_OVERLAP_KM = 0.5     # 이만큼 이상 겹쳐야 '같은 길을 지나간 대회'로 센다 (교차로에서 엇갈리기만 하면 약 60m)
 
 # 2026년 9월(추석 연휴)~2027년 공휴일. 버스는 공휴일에 일요일 시간표로 다닌다.
 # (서울 전체 운행 합: 토요일 약 293만, 일요일 약 283만, 10/3·10/5·10/9는 272만~287만)
@@ -385,3 +391,85 @@ def season_table(race_stops, stops, races):
     table['역근처비율'] = (table['역근처'] / table['정류소'] * 100).round()
     table = table.merge(races[['대회번호', '교통통제검수']], on='대회번호')
     return table.sort_values('정류소', ascending=False)
+
+
+# ── 6. 같은 날 대회 ────────────────────────────────────────────────────
+def same_day_races(races, race_stops, date, skip_id, near_ids):
+    """그날 열리는 다른 대회마다 내 코스 근처 정류소와 몇 곳이 겹치는지 센다.
+
+    race_stops: 대회 × 그 대회 코스 100m 안 정류소 (전처리에서 만든 표)
+    skip_id: 내가 불러온 대회 번호 (자기 자신은 뺀다)
+    near_ids: 내 코스 근처 정류소ID 집합
+    결과 열: 대회명, 교통통제(검수 결과), 코스(있음 / 없음), 겹친정류소 (코스가 없으면 빈 값)
+    """
+    today = races[(races['날짜'] == str(date)) & (races['대회번호'] != skip_id)
+                  & (races['처리상태'] != '대회 취소')]
+    rows = []
+    for _, race in today.iterrows():
+        theirs = set(race_stops.loc[race_stops['대회번호'] == race['대회번호'], '정류소ID'])
+        has_course = isinstance(race['코스종목'], str) and race['코스종목'] != ''
+        row = {'대회명': race['대회명'], '교통통제': race['교통통제검수'], '코스': '있음' if has_course else '없음',
+               '겹친정류소': None}
+        if has_course:
+            row['겹친정류소'] = len(theirs & set(near_ids))   # 집합의 교집합: 두 코스 모두 근처인 정류소
+        rows.append(row)
+    return pd.DataFrame(rows, columns=['대회명', '교통통제', '코스', '겹친정류소'])
+
+
+# ── 7. 같은 길 대회 (코스 좌표끼리 비교) ────────────────────────────────
+def split_course(points, step_m=OVERLAP_STEP_M):
+    """코스를 약 step_m 간격의 점들로 나눈다. 점마다 '그 점이 맡은 길 길이(m)'도 함께 돌려준다.
+
+    선분을 같은 길이 조각으로 나누고 조각 끝마다 점을 둔다. 손으로 찍은 경유지는 50m보다 촘촘할 때가 많아서,
+    점 하나를 무조건 50m로 세면 길이가 부풀려진다. 그래서 조각의 실제 길이를 적어 둔다.
+    결과: ([(위도, 경도), ...], [길이m, ...])  (첫 점은 길이 0)
+    """
+    result = [points[0]]
+    lengths = [0.0]
+    for i in range(len(points) - 1):
+        lat1, lon1 = points[i]
+        lat2, lon2 = points[i + 1]
+        length = float(point_distance_m(lat1, lon1, lat2, lon2))
+        pieces = max(1, round(length / step_m))          # 이 선분을 몇 조각으로 나눌까 (반올림: 999.9m도 20조각)
+        for k in range(1, pieces + 1):
+            result.append((lat1 + (lat2 - lat1) * k / pieces, lon1 + (lon2 - lon1) * k / pieces))
+            lengths.append(length / pieces)
+    return result, lengths
+
+
+def shared_roads(my_course, other_courses):
+    total, shared, per_race, _ = shared_road_sections(my_course, other_courses)
+    return total, shared, per_race
+
+
+def shared_road_sections(my_course, other_courses):
+    """내 코스와 다른 대회들이 겹친 길을 센다.
+
+    my_course: 내 코스 [(위도, 경도), ...]
+    other_courses: {대회번호: [코스, 코스, ...]} (대회마다 종목별 코스 목록)
+    결과: (내 코스 길이 km, 어느 대회와든 겹친 길이 km, {대회번호: 그 대회와 겹친 길이 km})
+          대회별 값은 MIN_OVERLAP_KM 이상인 대회만 넣는다.
+    """
+    points, lengths = split_course(my_course)
+    lats = [p[0] for p in points]
+    lons = [p[1] for p in points]
+    lengths = np.array(lengths) / 1000                     # km
+    any_hit = np.zeros(len(points), dtype=bool)            # 점마다 '어느 대회와든 겹쳤나'
+    per_race = {}
+    for race_id, courses in other_courses.items():
+        hit = np.zeros(len(points), dtype=bool)
+        for course in courses:
+            if len(course) >= 2:
+                hit = hit | (distance_to_course_m(lats, lons, course) <= OVERLAP_M)
+        km = round(float(lengths[hit].sum()), 1)
+        if km >= MIN_OVERLAP_KM:
+            per_race[race_id] = km
+            any_hit = any_hit | hit
+    # 조각의 끝점에 저장한 판정을 지도에 그릴 선으로 바꾼다.
+    sections = []
+    for i in range(1, len(points)):
+        if any_hit[i]:
+            if i == 1 or not any_hit[i - 1]:
+                sections.append([points[i - 1]])
+            sections[-1].append(points[i])
+    return round(float(lengths.sum()), 1), round(float(lengths[any_hit].sum()), 1), per_race, sections

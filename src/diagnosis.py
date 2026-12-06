@@ -1,43 +1,65 @@
-"""코스 진단 탭: 입력 → 계산(impact.py) → 결과 표시.
+"""코스 진단 탭: 화면 배치와 흐름 (지도는 diagnosis_map.py, 카드·팝업은 cards.py, 계산은 impact.py).
 
 화면 흐름
-  1. 왼쪽: 코스(기존 대회 불러오기 / 새 코스 올리기)·날짜·운영 시간 입력
-  2. 오른쪽: 지도 (내 코스, 그날 열리는 다른 대회 코스, 코스 근처 정류소)
-  3. 아래: 진단 결과 카드 세 개 (①②는 어디에 그려도 값이 나오고, ③은 과거 기록이 있는 길에서만 나온다)
-       ① 코스 근처 버스: 코스 근처 정류소에 평소 버스가 몇 번 서나 (과거 대회 사분위수로 4단계)
-       ② 대신 탈 지하철: 그 정류소 중 지하철역이 500m 안에 있는 곳이 몇 %인가
-       ③ 과거 기록: 그 정류소들이 과거 대회 날 실제로 얼마나 줄었나 (감소율 %)
-  4. 맨 아래: 10~12월 대회 전체 진단 결과 (src/season.py)
+  0. 처음 화면: 큰 버튼 두 개 (왼쪽 '기존 대회 코스 진단', 오른쪽 '새로운 코스 올리기')
+     누른 쪽을 st.session_state.diag_mode에 적어 두고, 그 작업 화면을 보여준다.
+  1. 작업 화면 (두 방식 모두 같은 배치, 스크롤 없이 한 화면에)
+       왼쪽: 지도 + 그 아래 날짜·시간·코스 정보와 범례
+       오른쪽(테두리 상자): 대회 이름 → 카드 세 개 (각 제목 옆에 '자세히' 버튼)
+  2. 진단한 코스는 session_state에 남겨, '10~12월 대회 비교' 탭(season.py) 그래프에 ★로 표시한다.
+
+기존 대회는 입력이 대회 하나뿐이다. 날짜·운영 시간은 대회 자료에서 가져오고,
+종목은 고르지 않고 버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준한다 (지난 대회 분석과 같은 방식).
 
 이 파일에서 찾기
-  load_data            CSV 읽기
-  other_courses, draw_map, show_legend    지도
-  default_hours, show_control_note        입력 보조
-  show_exposure_card, show_station_card, show_past_card    카드 ①②③
-  show_diagnosis       화면 전체 (app.py가 부르는 함수)
+  load_data                       CSV 읽기
+  choose_mode, back_row           처음 화면 큰 버튼 두 개, 작업 화면 맨 위 줄
+  race_hours, race_courses_with_kinds, remember_course   기존 대회 준비, 비교 탭에 넘기기
+  show_existing, show_new         두 작업 화면
+  show_diagnosis                  탭 전체 (app.py가 부르는 함수)
 """
 import datetime
 
-import folium
 import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
 
 from src import impact
-from src.season import show_season
-from src.course_input import (add_clicked_point, click_buttons, pick_existing_course,
-                              start_click_course, upload_gpx)
+from src.cards import no_strike, same_day_info, shared_info, show_cards
+from src.course_input import pick_race, race_courses, start_click_course, upload_gpx
+from src.diagnosis_map import (MAP_HEIGHT, base_map, course_layer, kinds_of, near_stops_of, other_courses,
+                               show_click_map, show_legend)
 
-MODE_EXISTING = '기존 코스로 진단하기'
-MODE_NEW = '새로운 코스 올리기'
-MY_COLOR = '#000000'      # 내가 입력한 코스: 검정
-MY_WEIGHT = 9             # 내 코스 선 굵기 (다른 대회 코스보다 굵게)
-OTHER_WEIGHT = 6          # 그날 열리는 다른 대회 코스 선 굵기 (지도를 축소해도 보이게 굵게)
-START_RADIUS = 9          # 다른 대회 출발점에 찍는 원 크기 (축소한 지도에서 위치를 찾기 쉽게)
-# 다른 대회 코스에 차례로 쓰는 색 (흰 지도 위에서 잘 보이는 진한 색 10개. 코스가 더 많으면 처음부터 다시 쓴다)
-OTHER_COLORS = ['#d00000', '#0047ff', '#008a00', '#ff6a00', '#8e00c9',
-                '#00a3a3', '#e6007e', '#7a4a00', '#005f73', '#6b7a00']
-BAND_COUNT = 4            # 버스 규모 단계 수 (사분위수로 4등분, impact.band_number가 1~4를 돌려준다)
+MODE_EXISTING = 'existing'
+MODE_NEW = 'new'
+METHOD_CLICK = '지도에 직접 찍기'
+METHOD_GPX = 'GPX 파일 올리기'
+DEFAULT_HOURS = (7, 10)      # 운영 시간을 모를 때 쓰는 시간 (대부분 대회가 7~8시 출발)
+WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일']
+
+# 화면 모양 (Streamlit은 key를 준 위젯에 'st-key-이름' 칸을 붙여서 CSS로 고를 수 있다)
+#   처음 화면 큰 버튼: 아이콘을 위, 글자를 아래로 쌓는다
+#   결과 카드: 숫자를 조금 작게 해서 카드 세 개가 지도 옆에 한 번에 들어오게 한다
+#   카드 막대 색: ① 빨강(기본), ② 파랑, ③ 초록
+SCREEN_CSS = """
+<style>
+.st-key-pick_existing button, .st-key-pick_new button { min-height: 190px; border-radius: 14px; }
+.st-key-pick_existing button > div > span, .st-key-pick_new button > div > span {
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+}
+.st-key-pick_existing button p, .st-key-pick_new button p { font-size: 1.3rem; font-weight: 700; }
+.st-key-pick_existing [data-testid="stIconMaterial"], .st-key-pick_new [data-testid="stIconMaterial"] {
+    font-size: 3.6rem;
+}
+[data-testid="stMetricValue"] { font-size: 1.45rem; }
+[data-testid="stMetricLabel"] p { font-size: 0.8rem; }
+.st-key-result_box [data-testid="stVerticalBlock"] { gap: 0.45rem; }
+[class*="st-key-card_"] { padding: 0.55rem 0.9rem !important; }
+[class*="st-key-card_"] button { min-height: 2rem; padding: 0.1rem 0.6rem; }
+.st-key-card_station [data-testid="stProgressBarTrack"] > div { background-color: #2563eb; }
+.st-key-card_shared [data-testid="stProgressBarTrack"] > div { background-color: #16a34a; }
+</style>
+"""
 
 
 @st.cache_data
@@ -63,190 +85,189 @@ def period_text(bus_period):
     return f'{int(start[4:6])}/{int(start[6:])}~{int(end[4:6])}/{int(end[6:])}'
 
 
-# ── 지도 ───────────────────────────────────────────────────────────────
-def other_courses(races, waypoints, date, skip_id):
-    """그날 열리는 대회의 코스를 종목별로 모은다. 색을 차례로 붙인다.
+def date_text(date):
+    """2026-11-08 → '11월 8일 (일)'"""
+    return f'{date.month}월 {date.day}일 ({WEEKDAYS[date.weekday()]})'
 
-    결과: [{'이름': '대회명 · 종목', '색': '#d00000', '코스': [(위도, 경도), ...]}, ...]
-    skip_id: 내가 불러온 대회 번호 (내 코스로 이미 그리므로 뺀다)
-    """
-    today = races[(races['날짜'] == str(date)) & (races['대회번호'] != skip_id)]
-    result = []
-    for _, race in today.iterrows():
-        mine = waypoints[waypoints['대회번호'] == race['대회번호']]
-        for event in mine['종목'].drop_duplicates():
-            points = mine[mine['종목'] == event].sort_values('순서')
-            color = OTHER_COLORS[len(result) % len(OTHER_COLORS)]
-            result.append({'이름': f"{race['대회명']} · {event}", '색': color,
-                           '코스': list(zip(points['위도'], points['경도']))})
+
+def choose_mode():
+    """어떤 코스를 진단할지 고른다. 고른 방식을 돌려준다 (아직 안 골랐으면 None)."""
+    if 'diag_mode' not in st.session_state:
+        st.session_state.diag_mode = None
+    if st.session_state.diag_mode is not None:
+        return st.session_state.diag_mode
+
+    st.markdown('#### 어떤 코스를 진단할까요?')
+    col1, col2 = st.columns(2, gap='large')
+    with col1:
+        if st.button('기존 대회 코스 진단', key='pick_existing', icon=':material/directions_run:', width='stretch'):
+            st.session_state.diag_mode = MODE_EXISTING
+            st.rerun()
+        st.caption('10~12월 서울 대회 52개 중 하나를 골라, 그 대회 코스가 버스에 준 영향을 봄')
+    with col2:
+        if st.button('새로운 코스 올리기', key='pick_new', icon=':material/add_location_alt:', width='stretch'):
+            st.session_state.diag_mode = MODE_NEW
+            st.rerun()
+        st.caption('지도에 코스를 직접 찍거나 GPX 파일을 올려, 대회를 열기 전에 영향을 미리 봄')
+    return None
+
+
+def back_row():
+    """작업 화면 맨 위 줄: 처음으로 버튼 + 오른쪽 칸 (대회 고르기 등을 넣을 자리)을 돌려준다."""
+    col1, col2 = st.columns([1, 7], gap='small', vertical_alignment='bottom')
+    if col1.button('처음으로', icon=':material/arrow_back:'):
+        st.session_state.diag_mode = None
+        st.rerun()
+    return col2
+
+
+# ── 기존 대회 코스 진단 ─────────────────────────────────────────────────
+def race_hours(race):
+    """불러온 대회의 운영 시간 (시작 시, 끝 시)과 설명 글자. 모르면 7~10시로 두고 그렇게 적는다."""
+    if pd.isna(race['운영시작분']):
+        return DEFAULT_HOURS, f'운영 시간 정보 없음 ({DEFAULT_HOURS[0]}~{DEFAULT_HOURS[1]}시로 가정)'
+    start_hour, end_hour = impact.operating_hours(int(race['운영시작분']), int(race['운영종료분']))
+    clock = f"{impact.minutes_to_clock(race['운영시작분'])}~{impact.minutes_to_clock(race['운영종료분'])}"
+    if race['운영시간근거'] == '공식 통제 시간':
+        return (start_hour, end_hour), f'공식 통제 시간 {clock}'
+    return (start_hour, end_hour), f'예상 운영 시간 {clock} (출발 시각과 제한시간으로 추정)'
+
+
+def race_courses_with_kinds(waypoints, race_id):
+    """대회의 종목별 코스와 경유지 구분. {'10km': ([(위도, 경도), ...], ['출발', '경유', ...]), ...}"""
+    courses = race_courses(waypoints, race_id)
+    result = {}
+    for event, course in courses.items():
+        rows = waypoints[(waypoints['대회번호'] == race_id) & (waypoints['종목'] == event)].sort_values('순서')
+        result[event] = (course, list(rows['구분'].fillna('경유')))
     return result
 
 
-def draw_map(course, others, near):
-    """folium 지도 하나에 다른 대회 코스 → 내 코스 → 근처 정류소 순서로 겹쳐 그린다."""
-    if course:
-        center = course[0]
-    elif others:
-        center = others[0]['코스'][0]
-    else:
-        center = (37.5665, 126.9780)                       # 서울시청
-    m = folium.Map(location=center, zoom_start=13, tiles='OpenStreetMap')
-
-    for other in others:                                   # 그날 다른 대회 코스: 대회·종목마다 다른 진한 색
-        folium.PolyLine(other['코스'], color=other['색'], weight=OTHER_WEIGHT, opacity=1,
-                        tooltip=other['이름']).add_to(m)
-        # 출발점에 같은 색 큰 원을 찍는다 (흰 테두리라 선 위에서도 눈에 띈다)
-        folium.CircleMarker(other['코스'][0], radius=START_RADIUS, color='white', weight=2, fill=True,
-                            fill_color=other['색'], fill_opacity=1,
-                            tooltip='출발: ' + other['이름']).add_to(m)
-
-    if len(course) >= 2:                                   # 내 코스: 굵은 검정 (나중에 그려야 위에 보인다)
-        folium.PolyLine(course, color=MY_COLOR, weight=MY_WEIGHT, opacity=1, tooltip='입력한 코스').add_to(m)
-    for lat, lon in course:
-        folium.CircleMarker((lat, lon), radius=2, color=MY_COLOR, fill=True).add_to(m)
-
-    for _, row in near.iterrows():                         # 근처 정류소: 주황 원
-        folium.CircleMarker((row['위도'], row['경도']), radius=5, color='#d97706', fill=True, fill_opacity=0.8,
-                            tooltip=f"정류소 {row['정류소명']} ({row['거리m']:.0f}m)").add_to(m)
-
-    # 내 코스와 다른 대회 코스가 모두 한 화면에 들어오도록 지도 범위를 맞춘다
-    points = list(course)
-    for other in others:
-        points = points + other['코스']
-    if len(points) >= 2:
-        lats = []
-        lons = []
-        for lat, lon in points:
-            lats.append(lat)
-            lons.append(lon)
-        m.fit_bounds([[min(lats), min(lons)], [max(lats), max(lons)]], padding=(20, 20))
-    return m
+def remember_course(data, near, date, start_hour, end_hour):
+    """'10~12월 대회 비교' 탭에서 지금 진단한 코스를 ★로 보여주려고 session_state에 남긴다."""
+    exposure = impact.bus_exposure(near, data['bus_base'], impact.day_type(date), start_hour, end_hour)
+    st.session_state.my_course = {'near_ids': list(near['정류소ID']), 'exposure': exposure}
 
 
-def show_legend(others):
-    """지도 아래에 '색 = 어느 대회·종목'을 적는다."""
-    if not others:
+def show_existing(data, measured_ids, near_stop_ids, bus_period):
+    races = data['races']
+    with back_row():
+        race = pick_race(races, data['waypoints'], measured_ids, near_stop_ids)
+    left, right = st.columns([1, 1.15], gap='medium')
+
+    if race is None:
+        with left:
+            st_folium(base_map([], []), height=MAP_HEIGHT, use_container_width=True, key='empty_map',
+                      returned_objects=[])
+        with right:
+            st.info('위에서 대회를 고르면 왼쪽 지도에 코스가 나오고, 여기에 진단 결과가 나옴')
         return
-    lines = []
-    for other in others:
-        lines.append(f"<span style='color:{other['색']}'>●━━</span> {other['이름']}")
-    st.markdown('**이 날 열리는 다른 대회 코스** (선에 마우스를 올려도 이름이 나옴)<br>' + '<br>'.join(lines),
-                unsafe_allow_html=True)
+
+    courses = race_courses_with_kinds(data['waypoints'], race['대회번호'])
+    near = near_stops_of(data['stops'], courses)
+    date = datetime.date.fromisoformat(race['날짜'])
+    (start_hour, end_hour), hours_text = race_hours(race)
+    all_points = []
+    for course, kinds in courses.values():
+        all_points = all_points + course
+    # 같은 길 비교는 가장 긴 종목 코스로 (종목끼리 대부분 같은 길이라, 긴 코스가 다른 종목을 거의 덮는다)
+    longest = None
+    for event in courses:
+        if longest is None or impact.course_length_km(courses[event][0]) > impact.course_length_km(courses[longest][0]):
+            longest = event
+
+    overlap = shared_info(data, courses[longest][0], longest, race['대회번호'], date)
+    same_day, shared_text = same_day_info(data, near, date, race['대회번호'])
+    with_course = int((same_day['코스'] == '있음').sum()) if not same_day.empty else 0
+
+    with right:
+        with st.container(border=True, key='result_box'):
+            st.markdown(f"#### {race['대회명']}")
+            on = st.toggle(f'이 날 열리는 다른 대회 코스도 같이 보기 ({with_course}개)', value=False,
+                           key=f"others_{race['대회번호']}", disabled=with_course == 0)
+            if shared_text:
+                st.caption(shared_text)
+            show_cards(data, near, courses[longest][0], date, start_hour, end_hour, bus_period, overlap)
+
+    others = []
+    if on:
+        others = other_courses(races, data['waypoints'], date, race['대회번호'])
+    with left:
+        st_folium(base_map(others, all_points), height=MAP_HEIGHT, use_container_width=True,
+                  key='diagnosis_map', returned_objects=[],              # 클릭해도 앱을 다시 실행하지 않음
+                  feature_group_to_add=course_layer(courses, near, overlap['sections']))
+        # 기존 대회는 코스 길이를 보여주지 않는다 (좌표를 직선으로 이어 공식 거리와 다를 수 있고,
+        # 여기서 보려는 것은 길이가 아니라 코스 근처 정류장과 버스 영향이라서). 종목 이름만 적는다
+        events = list(courses.keys())
+        control = impact.control_label(race['교통통제'], race['운영시간근거'], race['교통통제검수'])
+        if control == '공식 통제 시간':
+            control = '교통통제 대상'                       # 시간 쪽에 이미 '공식 통제 시간'이라고 적혀 있음
+        st.markdown(no_strike(f':material/calendar_today: **{date_text(date)}** &nbsp; '
+                              f':material/schedule: **{hours_text}**  \n'
+                              f':material/location_on: {race["대회장소"]} &nbsp; :material/traffic: {control}  \n'
+                              f':material/route: {", ".join(events)} (버스와 지하철은 전체 종목, 겹친 구간은 {longest} 기준)'))
+        show_legend(with_others=bool(others), sections=overlap['sections'])
+
+    remember_course(data, near, date, start_hour, end_hour)
 
 
-# ── 입력 보조 ──────────────────────────────────────────────────────────
-def default_hours(race):
-    """불러온 대회의 운영 시간을 슬라이더 처음 값으로 쓴다. 모르면 7~10시."""
-    if race is None or pd.isna(race['운영시작분']):
-        return (7, 10)
-    start_hour, end_hour = impact.operating_hours(int(race['운영시작분']), int(race['운영종료분']))
-    return (max(start_hour, 4), min(end_hour, 17))
+# ── 새로운 코스 올리기 ──────────────────────────────────────────────────
+def show_new(data, bus_period):
+    with back_row():
+        col1, col2, col3 = st.columns([1.4, 1, 1.4], vertical_alignment='bottom')
+        method = col1.segmented_control('코스 넣는 방법', [METHOD_CLICK, METHOD_GPX], default=METHOD_CLICK,
+                                        key='new_method')
+        date = col2.date_input('대회 날짜', value=None, key='new_date')
+        start_hour, end_hour = col3.slider('예상 운영 시간', 4, 17, DEFAULT_HOURS, format='%d시', key='new_hours')
+    left, right = st.columns([1, 1.15], gap='medium')
+
+    with left:
+        if method == METHOD_GPX:
+            course = upload_gpx()
+            overlap = shared_info(data, course, '새 코스', 'new', date)
+            courses = {'내 코스': (course, kinds_of(course))}
+            near = near_stops_of(data['stops'], courses)
+            st_folium(base_map([], course), height=MAP_HEIGHT, use_container_width=True,
+                      key='gpx_map', returned_objects=[], feature_group_to_add=course_layer(courses, near, overlap['sections']))
+            if len(course) >= 2:
+                st.markdown(f':material/route: 코스 길이 **{impact.course_length_km(course)} km**')
+            show_legend(with_turn=False, sections=overlap['sections'])
+        else:
+            overlap = shared_info(data, st.session_state.diagnosed_course, '새 코스', 'new', date)
+            show_click_map(data['stops'], overlap['sections'])
+            course = st.session_state.diagnosed_course      # 결과는 '진단하기'를 누른 코스로
+            courses = {'내 코스': (course, kinds_of(course))}
+            near = near_stops_of(data['stops'], courses)
+
+    with right:
+        with st.container(border=True, key='result_box'):
+            title, info = st.columns([1, 1.6], vertical_alignment='center')
+            title.markdown('#### 새 코스 진단')
+            if len(course) < 2:
+                if method == METHOD_GPX:
+                    st.info('왼쪽에서 GPX 파일을 올리면 여기에 진단 결과가 나옴')
+                else:
+                    st.info('왼쪽 지도에 코스를 찍고 **진단하기**를 누르면 결과가 나옴. 그다음부터는 점을 바꾸면 결과도 바로 바뀜')
+                return
+            if date is None:
+                st.info('위에서 대회 날짜를 고르면 진단 결과가 나옴')
+                return
+            same_day, shared_text = same_day_info(data, near, date, 'new')
+            # 제목 오른쪽에 작게: 날짜·시간·길이, 같은 날 겹치는 대회
+            # (HTML 칸 안이라 '~' 취소선 걱정이 없고, 줄바꿈은 <br>로 한다)
+            small = f'{date_text(date)}, {start_hour}~{end_hour}시, {impact.course_length_km(course)}km'
+            if shared_text:
+                small = small + '<br>' + shared_text.replace(':material/warning: ', '⚠ ')
+            info.markdown(f"<div style='text-align:right; font-size:0.8rem; color:#6b7280'>{small}</div>",
+                          unsafe_allow_html=True)
+            show_cards(data, near, course, date, start_hour, end_hour, bus_period, overlap)
+
+    remember_course(data, near, date, start_hour, end_hour)
 
 
-def show_control_note(race):
-    """불러온 대회의 교통통제 정보를 네 가지 구분으로 알려준다."""
-    label = impact.control_label(race['교통통제'], race['운영시간근거'], race['교통통제검수'])
-    if pd.isna(race['운영시작분']):
-        st.caption(f'교통통제: **{label}** · 운영 시간을 추정할 자료가 없음')
-        return
-    hours = f"{impact.minutes_to_clock(race['운영시작분'])}~{impact.minutes_to_clock(race['운영종료분'])}"
-    if label == '공식 통제 시간':
-        st.caption(f'교통통제: **공식 통제 시간 {hours}**')
-    else:
-        st.caption(f"교통통제: **{label}** · 예상 운영 시간 {hours} ({race['운영시간근거']})")
-
-
-# ── 진단 결과 카드 세 개 ───────────────────────────────────────────────
-def show_exposure_card(data, near, kind, start_hour, end_hour):
-    """① 코스 근처 버스: 운영 시간 동안 코스 근처 정류소에 평소 버스가 서는 횟수와 그 단계(1~4)."""
-    exposure = impact.bus_exposure(near, data['bus_base'], kind, start_hour, end_hour)
-    routes = impact.routes_through(near, data['stop_routes'])
-    results = impact.race_results(data['race_stops'])       # 실측이 있는 과거 대회들
-    edges = impact.band_edges(results)
-    stage = impact.band_number(exposure, edges)
-    rank = impact.rank_among(exposure, results)
-    same = results[results['단계'] == stage]
-    dropped = same[same['비율'] <= impact.DROP_RATIO]
-    controlled_ids = set(data['races'].loc[data['races']['교통통제'] == 1, '대회번호'])
-    dropped_controlled = int(dropped['대회번호'].isin(controlled_ids).sum())
-
-    st.markdown('##### ① 코스 근처 버스')
-    col1, col2 = st.columns(2)
-    col1.metric('근처 정류소', f'{len(near)}곳')
-    col2.metric('지나는 노선', f'{len(routes)}개')
-    st.metric(f'평소 버스 정차 횟수 ({start_hour}~{end_hour}시)', f'{exposure:,}회')
-    st.caption('정류소마다 버스가 선 횟수를 더한 값 (버스 1대가 정류소 3곳에 서면 3회)')
-    if rank > len(results):                                # 과거 어느 대회보다도 작음
-        rank_text = f'과거 대회 {len(results)}개보다 모두 작음'
-    else:
-        rank_text = f'과거 대회 {len(results)}개 중 {rank}번째 규모'
-    st.progress(stage / BAND_COUNT, text=f'{impact.band_label(stage, edges)} · {rank_text}')
-    st.caption(f'같은 단계 과거 대회 {len(same)}개 중 {len(dropped)}개가 버스 10% 이상 감소 '
-               f'(그중 교통통제 대회 {dropped_controlled}개)')
-    with st.expander('단계 산정 기준'):
-        st.dataframe(impact.band_summary(results, controlled_ids), hide_index=True, width='stretch')
-        st.caption(f'버스 실측이 있는 과거 대회 {len(results)}개를 평소 버스 정차 횟수 순으로 4등분(사분위수)')
-    with st.expander('근처를 지나는 버스 노선'):
-        st.dataframe(routes, hide_index=True, width='stretch')
-
-
-def show_station_card(data, near, course):
-    """② 대신 탈 지하철: 코스 근처 정류소 중 지하철역이 걸어갈 거리 안에 있는 곳의 비율."""
-    limit = impact.STATION_WALK_M
-    count, share = impact.station_share(near)
-    seoul_count, seoul_share = impact.station_share(data['stops'])
-    st.markdown('##### ② 대신 탈 지하철')
-    label = f'지하철역 {limit}m 안 정류소'
-    if near.empty:
-        st.metric(label, '정류소 없음')
-        st.progress(0, text='코스 근처에 버스 정류소가 없음')
-    elif not impact.enough_stops(len(near)):
-        # 정류소가 적으면 한두 곳 차이로 0%·100%가 되므로 개수만 보여준다
-        st.metric(label, f'{len(near)}곳 중 {count}곳')
-        st.progress(0, text=f'정류소 {impact.MIN_STOPS}곳 미만은 비율을 내지 않음')
-    else:
-        st.metric(label, f'{share}%', f'{len(near)}곳 중 {count}곳', delta_color='off')
-        st.progress(share / 100, text=f'서울 전체 정류소는 {seoul_share}%')
-    name, distance = impact.nearest_station(course[0][0], course[0][1], data['stations'])
-    st.caption(f'출발점에서 가장 가까운 역: {name} {distance:,}m')
-    st.caption('버스가 줄거나 길이 막혀도 걸어서 지하철을 탈 수 있는 정류소의 비율임. 거리는 직선거리')
-    far = near[near['역거리m'] > limit]
-    with st.expander(f'역에서 먼 정류소 {len(far)}곳'):
-        st.dataframe(far[['정류소명', '가까운역', '역거리m']], hide_index=True, width='stretch')
-
-
-def show_past_card(data, near):
-    """③ 과거 기록: 내 코스 근처 정류소가 과거 대회 날 실제로 몇 % 줄었나."""
-    st.markdown('##### ③ 과거 기록')
-    past = impact.past_results(near, data['race_stops'])
-    if past.empty:
-        st.metric('과거 대회 날 버스', '기록 없음')
-        st.progress(0, text='이 코스 근처 정류소는 과거 대회 코스 근처였던 적이 없음')
-        return
-    usual = past['평소'].sum()
-    today = past['대회날'].sum()
-    counts = f'평소 {int(usual):,}회 → 대회 날 {int(today):,}회'
-    detail = f"과거 대회 {len(past)}건 · 정류소 {int(past['겹친정류소수'].max())}곳"
-    if not impact.enough_sample(usual):
-        # 평소 횟수가 적으면 대회가 없는 날에도 크게 흔들려서 %를 보여주지 않는다
-        st.metric('과거 대회 날 버스', '기록 적음', detail, delta_color='off')
-        st.progress(0, text=counts)
-        st.caption(f'{impact.SMALL_SAMPLE}회 미만은 대회 없는 날에도 크게 흔들림')
-    else:
-        percent = impact.drop_percent(usual, today)
-        st.metric('과거 대회 날 버스', f'{percent}% 감소', detail, delta_color='off')
-        st.progress(percent / 100, text=counts)
-        st.caption('내 코스 근처 정류소가 과거 대회 코스 근처이기도 했던 날의 실제 기록임. 예측이 아님')
-    with st.expander('기록 출처 대회'):
-        table = past[['날짜', '대회명', '겹친정류소수', '평소', '대회날', '비율']]
-        st.dataframe(table.round({'평소': 0, '대회날': 0}), hide_index=True, width='stretch')
-        st.caption('비율 1.0 = 평소와 같음. 겹친정류소수가 적으면 값이 크게 흔들릴 수 있음')
-
-
-# ── 화면 전체 ──────────────────────────────────────────────────────────
+# ── 탭 전체 ────────────────────────────────────────────────────────────
 def show_diagnosis():
     data = load_data()
-    races = data['races']
     start_click_course()
     bus_period = period_text(data['bus_period'])
     # 대회 날 버스 실측이 있는 대회 번호 (불러올 대회 목록에 표시하려고)
@@ -254,82 +275,10 @@ def show_diagnosis():
     measured_ids = set(measured['대회번호'])
     near_stop_ids = set(data['race_stops']['대회번호'])   # 코스 근처(100m)에 정류소가 하나라도 있는 대회
 
-    st.subheader('코스 진단')
-    mode = st.radio('진단할 코스', [MODE_EXISTING, MODE_NEW], horizontal=True, label_visibility='collapsed')
-
-    left, right = st.columns([1, 2])
-
-    # ── 1. 입력 ─────────────────────────────────────────────
-    with left:
-        race = None                                        # 불러온 대회 (새 코스면 None)
-        method = ''
-        if mode == MODE_EXISTING:
-            course, race = pick_existing_course(races, data['waypoints'], measured_ids, near_stop_ids)
-            if race is not None:
-                show_control_note(race)
-        else:
-            method = st.radio('코스 넣는 방법', ['지도에 직접 찍기', 'GPX 파일 올리기'])
-            if method == '지도에 직접 찍기':
-                click_buttons()
-                course = st.session_state.click_course
-            else:
-                course = upload_gpx()
-
-        if race is None:
-            first_day = None                               # 처음에는 날짜도 비워 둔다 (지도에 아무것도 안 그림)
-            race_id = ''
-        else:
-            first_day = datetime.date.fromisoformat(race['날짜'])
-            race_id = race['대회번호']
-        # key에 대회 번호를 넣어서, 다른 대회를 불러오면 날짜와 시간이 그 대회 값으로 바뀌게 한다
-        date = st.date_input('대회 날짜', value=first_day, key=f'date_{race_id}')
-        start_hour, end_hour = st.slider('예상 운영 시간', 4, 17, default_hours(race), format='%d시',
-                                         key=f'hours_{race_id}')
-        if len(course) >= 2:
-            st.metric('코스 길이', f'{impact.course_length_km(course)} km')
-
-    # ── 2. 계산 ─────────────────────────────────────────────
-    if date is None:
-        others = []                                        # 날짜를 고르기 전에는 다른 대회 코스를 그리지 않는다
-    else:
-        others = other_courses(races, data['waypoints'], date, race_id)
-    if len(course) >= 2:
-        near = impact.nearby_stops(data['stops'], course)
-    else:
-        near = data['stops'].iloc[0:0]                     # 빈 표
-
-    # ── 지도 ────────────────────────────────────────────────
-    with right:
-        result = st_folium(draw_map(course, others, near), height=520, use_container_width=True,
-                           key='diagnosis_map', returned_objects=['last_clicked'])
-        if method == '지도에 직접 찍기':
-            add_clicked_point(result)
-        st.caption(f'굵은 검정 선: 입력한 코스 · 색 선과 큰 원: 그날 다른 대회 코스와 출발점 · '
-                   f'주황: 코스 {impact.BUFFER_M}m 안 정류소')
-        show_legend(others)
-
-    if len(course) < 2:
-        return
-    if date is None:
-        st.info('대회 날짜 선택 필요')
-        return
-
-    # ── 3. 진단 결과 카드 세 개 ──────────────────────────────
-    kind = impact.day_type(date)
-    st.divider()
-    st.markdown(f'#### 진단 결과 · {date} ({kind}) · {start_hour}시~{end_hour}시')
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        with st.container(border=True):
-            show_exposure_card(data, near, kind, start_hour, end_hour)
-    with col2:
-        with st.container(border=True):
-            show_station_card(data, near, course)
-    with col3:
-        with st.container(border=True):
-            show_past_card(data, near)
-    st.caption(f'버스 실측 기간은 {bus_period}. 평소 운행은 근처에 대회가 없던 같은 요일구분({kind}) 날들의 중앙값임')
-
-    # ── 4. 10~12월 대회 전체 진단 결과 (src/season.py) ────────
-    exposure = impact.bus_exposure(near, data['bus_base'], kind, start_hour, end_hour)
-    show_season(data, near, exposure)
+    st.markdown(SCREEN_CSS, unsafe_allow_html=True)
+    st.session_state.my_course = None                    # 진단 결과가 나오면 remember_course가 다시 채운다
+    mode = choose_mode()
+    if mode == MODE_EXISTING:
+        show_existing(data, measured_ids, near_stop_ids, bus_period)
+    elif mode == MODE_NEW:
+        show_new(data, bus_period)

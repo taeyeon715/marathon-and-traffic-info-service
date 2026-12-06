@@ -215,5 +215,48 @@ class GpxTests(unittest.TestCase):
         self.assertEqual(read_gpx(text), COURSE[:1] + [(37.56, 126.9753)])
 
 
+class SameDayTests(unittest.TestCase):
+    def test_counts_shared_stops_and_skips_self_and_cancelled(self):
+        races = pd.DataFrame({
+            '대회번호': ['1', '2', '3', '4', '5'],
+            '대회명': ['내 대회', '겹침', '안 겹침', '코스 없음', '취소'],
+            '날짜': ['2026-11-08'] * 4 + ['2026-11-08'],
+            '처리상태': ['경유지 마킹 완료'] * 3 + ['코스 미제공', '대회 취소'],
+            '코스종목': ['10km', '10km', '5km', None, '10km'],
+            '교통통제검수': ['O', 'X', 'X', '찾지 못함', '해당 없음'],
+        })
+        race_stops = pd.DataFrame({'대회번호': ['2', '2', '2', '3'], '정류소ID': ['a', 'b', 'z', 'y']})
+        table = impact.same_day_races(races, race_stops, datetime.date(2026, 11, 8), '1', {'a', 'b', 'c'})
+        self.assertEqual(list(table['대회명']), ['겹침', '안 겹침', '코스 없음'])   # 자기 자신·취소 대회는 빠짐
+        self.assertEqual(table['겹친정류소'].iloc[0], 2)                          # a, b
+        self.assertEqual(table['겹친정류소'].iloc[1], 0)
+        self.assertTrue(pd.isna(table['겹친정류소'].iloc[2]))                     # 코스가 없으면 셀 수 없음
+
+
+class SharedRoadTests(unittest.TestCase):
+    # 위도 37.55 근처 동서로 1km 뻗은 코스 (경도 1km ≈ 1000 / 88290도)
+    START = (37.55, 127.0)
+    END = (37.55, 127.0 + 1000 / impact.M_PER_DEG_LON)
+
+    def test_split_course_every_50m(self):
+        points, lengths = impact.split_course([self.START, self.END])
+        self.assertEqual(len(points), 21)                          # 1000m ÷ 50m = 20조각 → 점 21개
+        self.assertAlmostEqual(sum(lengths), 1000, delta=1)        # 조각 길이를 더하면 코스 길이
+
+    def test_parallel_course_20m_away_is_same_road(self):
+        shift = 20 / impact.M_PER_DEG_LAT                          # 북쪽으로 20m
+        other = [(self.START[0] + shift, self.START[1]), (self.END[0] + shift, self.END[1])]
+        total, shared, per_race = impact.shared_roads([self.START, self.END], {'A': [other]})
+        self.assertAlmostEqual(shared, total, places=1)            # 30m 안이라 전부 같은 길
+        self.assertIn('A', per_race)
+
+    def test_crossing_course_is_not_counted(self):
+        mid_lon = (self.START[1] + self.END[1]) / 2
+        half = 500 / impact.M_PER_DEG_LAT
+        other = [(37.55 - half, mid_lon), (37.55 + half, mid_lon)]  # 남북으로 십자 교차
+        total, shared, per_race = impact.shared_roads([self.START, self.END], {'B': [other]})
+        self.assertEqual(per_race, {})                             # 겹친 길 약 60m < 500m
+
+
 if __name__ == '__main__':
     unittest.main()
